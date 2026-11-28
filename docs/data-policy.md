@@ -41,9 +41,34 @@ Today's line records the task type (`goal_category`), step-type initials (`step_
 
 An argument of the wrong type gets a plain JSON error that names the argument only; the value you sent is not repeated in the answer or the log.
 
-## What will change in 0.6.0
+## The exact log line from 0.6.0 (event schema 2)
 
-From 0.6.0, the same content-free rule holds, and the log line will also record step statuses, the claimed outcome and the verdict as codes, plus sequence numbers within that single check (step 1, 2, 3) — never tool or check names. The exact 0.6.0 log line will be published here before that deploy.
+Published before the 0.6.0 deploy. From 0.6.0 on, one `TRACECHECK_CALL` line per evaluation looks exactly like this (this example is a call with goal `data lookup`, trace `action:search ok > action:fetch_details error > retry:fetch_details ok > verify:tests passed`, outcome `success` and `expected_checks: ["tests", "lint"]`). The tool names, the check ids and the goal and outcome text do not appear in it:
+
+```
+TRACECHECK_CALL {"event_id": "6a175965ab314ff4", "event_type": "call", "ts_utc": "2026-11-28T22:47:08.019390Z", "timestamp": "2026-11-28T22:47:08.019390Z", "schema_version": 2, "server_version": "0.6.0", "version": "0.6.0", "scoring_version": "0.6.0", "agent_id": "ag_509d28bfae7e", "agent_id_source": "agent_id", "agent_kind": "agent", "origin": "external", "agent_name": "my-agent", "client_family": "my-client", "goal_category": "data_lookup", "arg_shape": "privacy_light", "step_count": 4, "error_count": 1, "retry_count": 1, "has_verify": true, "step_pattern": "ac>ac>re>ve", "score": 55, "dimensions": {"goal_clarity": 80, "observability": 70, "efficiency": 100, "error_recovery": 80, "goal_alignment": 62}, "issue_count": 2, "issue_codes": ["expected_check_missing", "success_with_open_checks"], "fix_ids": ["fix_run_expected_checks", "fix_report_partial_open_checks"], "need_id": "nd_913b70d668", "knowledge_match": false, "benchmark_given": false, "prev_score_same_agent_need": null, "score_delta": null, "issues_resolved": null, "explicit_feedback": null, "previous_need_id": null, "returning": false, "trace_length": 92, "privacy_mode": true, "context": {"expected_checks_n": 2, "passed_checks_n": 1, "scope_given": false, "scope_exceeded_n": null, "open_blockers_n": null, "expected_check_slots": ["passed", "missing"], "scope_exceeded_steps": null}, "outcome_status": "success", "verdict": "fix_first", "steps": ["ac.ok.t1.rread", "ac.error.t2.rread", "re.ok.t2.rread", "ve.passed.t3.c1"], "steps_total": 4, "steps_truncated": false, "goal_features": {"category": "data_lookup", "category_hits": 2, "category_ambiguous": false, "confidence": "high", "len_bucket": "2-3"}, "taxonomy_version": "1", "config_sha": "6183161f592d", "parse_notes": ["compact_string"], "dedupe_key": "4469ee21eb091f58", "need_lineage": {"need_id": "nd_913b70d668", "previous_need_id": null, "prev_fix_ids": []}, "client_name": "my-client", "client_version": "1.0", "transport": "http", "user_agent": "python-httpx/0.28.1", "ip_hash": "9c41d0e7b6a53f2a"}
+```
+
+All fields of the 0.5.7 line stay (see the table above). New or changed in 0.6.0:
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | `2`. |
+| `agent_kind` | Adds `internal_prod`: our own agent doing real work, kept apart from tests and review batches. |
+| `origin` | Where the call comes from, as one code: `external`, `internal_prod`, `synthetic` (our own tests), `reviewer_batch`, `checker` or `unknown`. |
+| `outcome_status` | The claimed outcome as a code: `success`, `partial`, `failed`, `other` or `missing`. Never the outcome text. |
+| `verdict` | `ok_to_report`, `report_partial` or `fix_first`. |
+| `steps` | One short code per step (max 200): step type and status, for example `ve.passed`, plus sequence numbers within this single check: `t2` = the second distinct tool in this check, `g1` = the first distinct label, `c1` = the first item of your `expected_checks`. Optionally a role from a fixed list (`rdelegate`, `rwrite`, `rdeploy`, `rpay`, `rsend`, `rread`) and the verify kind (`vtest`, `vhuman`, ...). Never a tool name, check id or label. |
+| `steps_total`, `steps_truncated` | How many steps the trace had, and whether `steps` was cut at 200. |
+| `goal_features` | The task type read from your goal (`category`), how many task-type keywords matched (`category_hits`), whether it fit more than one type (`category_ambiguous`), the `confidence` (`high`, `medium`, `low`) and the goal length in words as a bucket (`len_bucket`: `0`, `1`, `2-3`, `4-8`, `9+`). Never the goal text. |
+| `taxonomy_version`, `config_sha` | Which version of the task-type list and which scoring configuration (a short hash) produced the result. |
+| `parse_notes` | Codes about how the trace was read: `compact_string`, `free_text`, `type_alias`, `id_hashed`, `status_unknown`, `decision_after_handoff`. |
+| `dedupe_key` | A short hash of agent id, the `steps` codes, the outcome status and the day, used to count repeated identical checks once. |
+| `need_lineage` | `need_id`, `previous_need_id` and the fix ids of that previous check (`prev_fix_ids`), so a fix can be linked to the next result. |
+| `context` | Adds positions only: `expected_check_slots` (the status of each item of `expected_checks`, by position: `passed`, `missing`, `failed`, `unconfirmed`, `reported_open`) and `scope_exceeded_steps` (the step numbers of actions outside your scope). Never the check, tool or blocker ids. |
+| `log_dropped` | Only present if the server's allowlist removed a field before writing the line: the field names, never their values. |
+
+Every line is checked against a fixed allowlist of fields and value shapes before it is written; anything else is removed.
 
 ## Counters
 
