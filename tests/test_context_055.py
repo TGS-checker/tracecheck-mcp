@@ -105,7 +105,8 @@ def test_bad_ids_teach_the_shape_and_are_never_echoed_or_logged(monkeypatch):
     assert "nightjar" not in dump.lower() and "x" * 41 not in dump
     line = json.loads(out.getvalue().strip().split(" ", 1)[1])
     assert line["context"] == {"expected_checks_n": 1, "passed_checks_n": 1, "scope_given": True,
-                               "scope_exceeded_n": 0, "open_blockers_n": None}
+                               "scope_exceeded_n": 0, "open_blockers_n": None,
+                               "expected_check_slots": ["passed"], "scope_exceeded_steps": []}
     assert "tests" not in json.dumps(line["context"]) and "deploy" not in out.getvalue()
 
 

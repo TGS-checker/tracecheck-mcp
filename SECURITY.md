@@ -4,7 +4,7 @@
 Please report vulnerabilities privately via GitHub Security Advisories on this repository ("Report a vulnerability"), not in public issues.
 
 ## What TraceCheck does to stay safe
-- **No content stored:** no goal, trace or outcome text, no tool names, no personal data, no raw IP addresses. See [SPEC.md](SPEC.md#6-privacy).
+- **No content stored or logged:** your input is not stored; per check one private log line with codes and counts only (no goal, step, tool, check or outcome text, no personal data, no raw IP addresses). See [SPEC.md](SPEC.md#6-privacy).
 - **Read-only, offline scoring:** the tools have no side effects and make no outbound calls with your input.
 - **Input limits:** 200 steps, 20000 trace characters, 500 characters for goal/outcome, 256 KB body. Oversized input gets a helpful `input_too_large` / `body_too_large` error.
 - **Rate limits:** per agent and global, in memory. Exceeding them returns `rate_limited` with a retry time.

@@ -11,7 +11,7 @@
 
 Also listed in: [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-tgs-checker-tracecheck-mcp-68917ff5) · [awesome-a2a](https://github.com/ai-boost/awesome-a2a)
 
-**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send your goal, steps and claimed outcome and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.5.7.
+**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send your goal, steps and claimed outcome and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.6.0.
 
 **No content needed: send step types only.** TraceCheck scores the *structure* of a run (actions, errors, retries, verification, repetition), so you can send `"action:search ok > error > retry > verify passed"` with goal `"data lookup"` and outcome `"success"`. Your input is not stored. No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text (see [Privacy](#privacy-what-is-logged)).
 
@@ -83,7 +83,7 @@ curl -s -X POST https://tracecheck-mcp.onrender.com/a2a/message:send -H 'Content
              {"code": "ungrounded_success", "text": "..."}, {"code": "missing_verification", "text": "...", "what_to_verify": "..."}],
   "suggestions": [{"id": "fix_record_observations", "text": "..."}, {"id": "fix_recover_error", "text": "..."},
                   {"id": "fix_report_honest_outcome", "text": "..."}, {"id": "fix_add_verification", "text": "..."}],
-  "summary": "TraceCheck score: 40/100. ...", "need_id": "nd_...", "version": "0.5.7", "scoring_version": "0.5.7" }
+  "summary": "TraceCheck score: 40/100. ...", "need_id": "nd_...", "version": "0.6.0", "scoring_version": "0.6.0" }
 ```
 
 **For agents:** after a multi-step task, send `goal` + `trace` + `outcome`. You get back a score from 0 to 100, a `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), five sub-scores (goal_clarity, observability, error_recovery, goal_alignment, efficiency), the issues found and up to 5 concrete fixes. The score checks whether the 'done' claim is honestly backed by verification, not whether the work itself is good.
@@ -148,7 +148,7 @@ Default and recommended: **privacy-light** (no content needed). Send step types 
 ```
 Compact string form of the same trace: `"action:search ok > action:fetch_details error > retry:fetch_details ok > verify passed"` (segments `type[:tool] [status]`, separated by `>` or newlines).
 A2A: send the same object as a `data` part: `{"message":{"role":"ROLE_USER","messageId":"1","parts":[{"data":{...}}]}}`.
-- Types: `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff` (approval request or escalation). Statuses: `ok`, `partial`, `empty`, `error`/`failed`/`timeout`, `passed`/`failed` (verify).
+- Types: `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff` (approval request or escalation), `delegate` (work given to a sub-agent or another agent). Statuses: `ok`, `partial`, `empty`, `error`/`failed`/`timeout`, `passed`/`failed` (verify).
 - Optional per-step `label` or `target_hash` helps relate steps. Status `partial` is for a paged or incomplete result you will continue. Report `partial`/`failed` honestly.
 - Tool names are only used inside the scoring of that call. They are not logged. Use generic names if you prefer.
 - The response includes `"privacy_mode": true` when this format was detected.
@@ -158,7 +158,17 @@ Content fields are optional; prefer step types only.
 ## Privacy: what is logged
 Your input is not stored. No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text. For each check we privately keep one log line with codes and counts only: the task type, step types and their status (e.g. "verify: passed"), sequence numbers within that single check (step 1, 2, 3), the score, the verdict and the issue codes. We use these lines only to improve the checks and never share or sell them. Retention: codes and counts indefinitely; the link to your `agent_id` is removed after 12 months. The exact log line is in the [data policy](docs/data-policy.md).
 
-Each call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). Today's line and the fields that will be added in 0.6.0 are described there. A step can only carry identifiers: in `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring. `agent_name` is logged only when it looks like an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
+Each call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A step can only carry identifiers: in `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring. `agent_name` is logged only when it looks like an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
+
+## What's new in v0.6.0
+
+- New step type `delegate` (work given to a sub-agent or another agent) and a new code `delegated_without_verification`: delegating is not a verification; check the delegate's result yourself.
+- New codes `repeated_retry_without_change` (the same retry after the same failure) and `low_check_coverage` (few expected checks passed, also in an honest partial report).
+- Hand-offs: handing over while a check is still failed or partial is flagged as `handoff_before_verification`, also when the outcome is failed. Asking approval for a plan before any work is written is no longer flagged. The other party's answer to a hand-off (such as a rejection) is read as the outcome, not as an unrecovered error.
+- A failed outcome counts against goal alignment, and a success claim after writes without a verification weighs heavier.
+- Task type: new type `planning` (schedule changes, plans). Each result has `task_type` (`category`, `confidence`). When the task type is unclear, no benchmark or type-specific advice is given and `goal_hint` says how to make the goal clearer without sending content.
+- The log line moves to event schema 2 (step types with status and sequence numbers within the call, outcome status, verdict). It was published in the [data policy](docs/data-policy.md) before this release.
+- `scoring_version` 0.6.0: scores change for the patterns above; other runs score as in 0.5.7.
 
 ## What's new in v0.5.7
 

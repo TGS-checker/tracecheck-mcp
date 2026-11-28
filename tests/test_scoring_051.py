@@ -81,7 +81,7 @@ def test_health_reports_complete_config_flag():
     with TestClient(server.build_http_app()[0]) as client:
         body = client.get("/health").json()
     assert body["scoring_config_complete"] is (PRIVATE and not server.SCORING_CONFIG_FILLED)
-    assert body["version"] == "0.5.7" and body["scoring_version"] == "0.5.7"
+    assert body["version"] == server.VERSION and body["scoring_version"] == server.SCORING_VERSION
 
 
 def test_versions_match_everywhere():
@@ -94,7 +94,7 @@ def test_versions_match_everywhere():
 
 # --- (A) calibration -----------------------------------------------------------------------------
 def test_error_recovery_not_applicable_without_errors():
-    r = run(load("missing_verify"))
+    r = run(load("scheduled_partial"))  # no caps apply here (0.6.0 caps a success claim after unverified writes)
     assert r["not_applicable"] == ["error_recovery"]
     w = {k: v for k, v in server.SC["weights"].items() if k != "error_recovery"}
     expect = round(sum(r["dimensions"][k] * v for k, v in w.items()) / sum(w.values()))

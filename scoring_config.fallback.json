@@ -19,7 +19,8 @@
   "open_observation": 70,
   "open_checks_success": 55,
   "scope_exceeded": 65,
-  "open_blockers_success": 55
+  "open_blockers_success": 55,
+  "unverified_write_success": 75
  },
  "efficiency": {
   "full": 100,
@@ -30,7 +31,9 @@
   "loop_min_redundant": 2,
   "loop_min_ratio": 0.5,
   "per_error": 0,
-  "max_error_penalty": 0
+  "max_error_penalty": 0,
+  "retry_repeat_min": 2,
+  "per_repeated_retry": 10
  },
  "steps": {
   "goal_min_len": 3,
@@ -81,7 +84,13 @@
   "align_check_penalty_max": 25,
   "align_open_checks_success_penalty": 20,
   "align_scope_penalty": 15,
-  "align_blockers_success_penalty": 20
+  "align_blockers_success_penalty": 20,
+  "align_failed_outcome_penalty": 20,
+  "err_repeated_retry_penalty": 20,
+  "coverage_low_share": 0.4,
+  "coverage_min_checks": 3,
+  "align_low_coverage_penalty": 10,
+  "align_delegate_unverified_penalty": 10
  },
  "text": {
   "near_dup_similarity": 1.0,
@@ -238,6 +247,14 @@
    "batch",
    "scheduled"
   ],
+  "planning": [
+   "planning",
+   "reschedul",
+   "schedule change",
+   "schedul",
+   "calendar",
+   "agenda"
+  ],
   "media": [
    "video",
    "media"
@@ -330,6 +347,11 @@
   ],
   "media": [
    "visual",
+   "human",
+   "end_to_end"
+  ],
+  "planning": [
+   "api",
    "human",
    "end_to_end"
   ]

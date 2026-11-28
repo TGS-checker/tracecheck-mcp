@@ -35,7 +35,7 @@ COLUMNS = [
     "benchmark_given", "prev_score_same_agent_need", "score_delta", "issues_resolved", "fix_applied",
     "explicit_feedback", "returning", "payload",
 ]
-NOT_NET = {"own_test", "crawler", "reviewer", "checker", "unknown"}
+NOT_NET = {"own_test", "crawler", "reviewer", "checker", "unknown", "internal_prod"}  # internal_prod: our own agent (0.6.0)
 MIN_N_BENCHMARK = 5
 MIN_N_FIX = 3
 MIN_AGENTS = 3
@@ -60,7 +60,7 @@ def _agent_from_legacy(d: dict) -> str:
 _LEGACY_KIND = {"tracecheck-smoketest": "own_test", "selfcheck-doc-test": "own_test", "readme-demo": "own_test",
                 "pod-geldverdiener": "reviewer", "grok-bot": "own_test", "grid-station-review": "checker",
                 "sealkeeperbot": "checker", "tracecheck-live-check": "own_test", "tracecheck-smoke": "own_test",
-                "tracecheck-selftest": "own_test", "pod-fixture": "own_test"}
+                "tracecheck-selftest": "own_test", "pod-fixture": "own_test", "pod-dogfood": "internal_prod"}
 
 
 def _kind(d: dict) -> str:

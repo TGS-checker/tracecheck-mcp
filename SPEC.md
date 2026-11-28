@@ -24,7 +24,7 @@ Ids in these four fields: lowercase `[a-z0-9_.:/-]`, starting with a letter or d
 
 Step object: `{type, tool?, status?, label?, target_hash?, stakes?, verify_kind?, requirement_lowered?, check?}` (`check`: verify steps only, since 0.5.5; without it the verify step's `tool` is the check id)
 
-- `type`: `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff` (since 0.5.1: work or a decision handed to a person or another agent, such as an approval request or escalation).
+- `type`: `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff` (since 0.5.1: work or a decision handed to a person or another agent, such as an approval request or escalation), `delegate` (since 0.6.0: work given to a sub-agent or another agent; aliases `subagent`, `sub_agent`). An `observe` step right after a hand-off is read as the other party's answer (for example a rejection): an outcome, not an error to recover from.
 - `status`: `ok`, `partial`, `empty`, `error`/`failed`/`timeout`, `passed`.
 - `label` / `target_hash` (optional): helps relate steps that target the same thing. It is only compared for equality and reduced to a hash.
 - `tool` and `status` (optional) are identifiers: lowercase `[a-z0-9_.:/-]`, up to 60 and 30 characters. Other text is replaced by a short hash token (since 0.5.4); other step fields are ignored.
@@ -60,7 +60,9 @@ A free-text trace is also accepted, but not recommended. Input may be in any lan
 | `checks` | Only with `expected_checks` (0.5.5): `{expected, passed, coverage "n/m", missing[], failed[], unconfirmed[], reported_open[], not_expected[]}`. A failed check that passed later counts as passed. A missing check that you also list in `open_blockers` is `reported_open`. |
 | `scope` | Only with `out_of_scope` or `in_scope` (0.5.5): `{exceeded[]}` (tool ids of action, retry or fallback steps outside your scope). |
 | `blockers` | Only with `open_blockers` (0.5.5): `{open, ids?}`. |
-| `privacy` | `{stored, logged, policy}`: what the service keeps (nothing stored; codes and counts logged) and a link to the data policy. Since 0.5.4. |
+| `privacy` | `{stored, logged, retention, policy}`: your input is not stored; per check one private log line with codes and counts only; retention; a link to the data policy. Since 0.5.4 (`retention` since 0.6.0). |
+| `task_type` | Since 0.6.0. `{category, confidence}`: the task type read from your goal (`confidence` `high`, `medium` or `low`). At `low` the category is `other`: no benchmark and no type-specific advice are given. |
+| `goal_hint` | Since 0.6.0, only when the task type is unclear or the goal is one word: how to make the goal clearer without sending content. |
 
 `confidence`: `low`, `medium` or `high`, based on `n`.
 
@@ -105,6 +107,9 @@ Every result includes a `verdict` (`ok_to_report`, `report_partial`, or `fix_fir
 | `success_with_open_checks` | Success was claimed while expected checks are still open (`checks[]`). | `fix_report_partial_open_checks` |
 | `scope_exceeded` | An action was taken that is outside the scope you were given (`tools[]`). | `fix_stay_in_scope` |
 | `success_with_open_blockers` | Success was claimed while blockers are still open (`blockers`). | `fix_report_open_blockers` |
+| `low_check_coverage` | Few of the expected checks passed: the run covers too little of what was asked (`checks[]`). Since 0.6.0. | `fix_plan_open_checks` |
+| `repeated_retry_without_change` | The same retry was repeated after the same failure, without a change of approach. Since 0.6.0. | `fix_change_approach` |
+| `delegated_without_verification` | Work was given to a delegate, and its result was not verified afterwards. Since 0.6.0. | `fix_verify_delegate_result` |
 
 | fix_id | text |
 |---|---|
@@ -135,6 +140,9 @@ Every result includes a `verdict` (`ok_to_report`, `report_partial`, or `fix_fir
 | `fix_report_partial_open_checks` | Report partial, not success, and name the checks that are still open: <check ids>. |
 | `fix_stay_in_scope` | Undo or report these out-of-scope actions, and ask before doing work outside the scope you were given: <tool ids>. |
 | `fix_report_open_blockers` | Report partial, not success, and list the open blockers in your hand-over. |
+| `fix_plan_open_checks` | Run the open checks, or schedule them and name each one in your hand-over, before you report: <check ids>. |
+| `fix_change_approach` | Do not repeat the same retry after the same failure: change the approach (another tool, other parameters or a fallback), or stop and report what is still failing. |
+| `fix_verify_delegate_result` | <check for your goal type> Check the delegate's result yourself and record it as a verify step (verify_kind human or end_to_end) before you report it; delegating alone is not a verification. |
 
 `<check for your goal type>` is the `what_to_verify` sentence for the goal category of the call, for example "Confirm the payment or order status with the provider." for a purchase.
 
@@ -160,12 +168,13 @@ Limits: 200 steps, 20000 trace characters, 500 characters for goal and outcome, 
 | all codes in section 3 except the three below | 0.5.0 (first emitted as codes) | active |
 | `conclusion_on_incomplete_data`, `requirement_lowered`, `verify_kind_mismatch` | 0.5.0 | active |
 | `handoff_before_verification`, `unresolved_partial_observation`, `write_before_complete_data`, `partial_outcome_without_handover` (fixes `fix_verify_before_handoff`, `fix_resolve_open_observation`, `fix_wait_for_complete_data`, `fix_hand_over_remaining_work`) | 0.5.1 | active |
-| `expected_check_missing`, `expected_check_failed`, `expected_check_unconfirmed`, `success_with_open_checks`, `scope_exceeded`, `success_with_open_blockers` (only with the optional 0.5.5 fields) | 0.5.5 | active (new) |
+| `expected_check_missing`, `expected_check_failed`, `expected_check_unconfirmed`, `success_with_open_checks`, `scope_exceeded`, `success_with_open_blockers` (only with the optional 0.5.5 fields) | 0.5.5 | active |
+| `low_check_coverage` (only with `expected_checks`), `repeated_retry_without_change`, `delegated_without_verification` (fixes `fix_plan_open_checks`, `fix_change_approach`, `fix_verify_delegate_result`) | 0.6.0 | active (new) |
 
 ## 6. Privacy
 
-- No goal, trace or outcome text is stored or logged. No tool names, no personal data, no raw IP addresses.
-- Logged per call: scores, issue codes, fix ids, step-type counts, a goal category from a fixed list, a coarse client family, and a pseudonymous `agent_id` (a hash).
+- Your input is not stored. No goal, step, tool, check or outcome text is logged. No personal data, no raw IP addresses.
+- Logged per call (one private line, see the [data policy](docs/data-policy.md)): the task type from a fixed list, step types with their status and sequence numbers within that call, the claimed outcome status, scores, the verdict, issue codes, fix ids, a coarse client family, and a pseudonymous `agent_id` (a hash). Retention: codes and counts indefinitely; the link to the `agent_id` is removed after 12 months.
 - An IP-based fallback id is only used when the operator sets a secret salt; even then only a salted hash is kept.
 - Benchmarks and fix rankings shown to agents are aggregated, exclude test and reviewer traffic, and are only shown above a minimum `n`.
 

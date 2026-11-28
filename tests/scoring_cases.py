@@ -16,11 +16,20 @@ def cases() -> dict:
         out[f"example:{f.stem}"] = (d["goal"], d["trace"], d["outcome"])
     for f in sorted((ROOT / "tests" / "fixtures").glob("pod_*.json")):
         d = json.loads(f.read_text())
-        out[f"fixture:{f.stem}"] = (d["goal"], d["trace"], d["outcome"])
+        ctx = {}
+        if d.get("expected_checks"):
+            ctx["expected_checks"] = d["expected_checks"]
+        if d.get("open_blockers"):
+            ctx["open_blockers"] = {"count": len(d["open_blockers"]), "ids": d["open_blockers"]}
+        out[f"fixture:{f.stem}"] = (d["goal"], d["trace"], d["outcome"]) + ((ctx,) if ctx else ())
     import test_scoring as ts  # same traces as the behaviour tests
     out["scoring:progressing_shell"] = ("code change", ts.PROGRESSING_SHELL_TRACE, "success")
     out["scoring:identical_shell_error"] = ("code change", ts.IDENTICAL_SHELL_ERROR_TRACE, "success")
     out["compact:failed_verify"] = ("code change", "action:edit ok > verify failed", "partial")
+    # 0.6.0: a delegate step, with and without the coordinator's own verification afterwards
+    out["compact:delegate_unverified"] = ("code change", "action:plan ok > delegate:builder ok > final", "success")
+    out["compact:delegate_verified"] = ("code change", "action:plan ok > delegate:builder ok > verify:tests passed > final",
+                                        "success")
     out["compact:pagination"] = ("data lookup", "action:list partial > action:list partial > action:list ok > verify passed",
                                  "success")
     # 0.5.5: optional run context (expected checks, scope, blockers). Generic coordinator runs, identifiers only.

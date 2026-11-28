@@ -130,7 +130,8 @@ def test_schema_documents_the_strict_step_shape():
 # --- privacy block and log hygiene -------------------------------------------------
 def test_result_carries_a_privacy_block():
     res = server.score_trace("data lookup", "action:search ok > verify passed", "success")
-    assert res["privacy"]["stored"] == "nothing"
+    assert res["privacy"]["stored"].startswith("nothing")
+    assert "12 months" in res["privacy"]["retention"]
     assert res["privacy"]["policy"].endswith("docs/data-policy.md")
     assert (ROOT / "docs" / "data-policy.md").is_file()
 

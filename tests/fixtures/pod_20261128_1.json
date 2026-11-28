@@ -1,0 +1,74 @@
+{
+ "trace_id": "pod-20261128-1",
+ "goal": "media production",
+ "outcome": "failed",
+ "expected_checks": [
+  "gate1",
+  "gate2"
+ ],
+ "trace": [
+  {
+   "type": "action",
+   "tool": "read",
+   "status": "ok"
+  },
+  {
+   "type": "action",
+   "tool": "render",
+   "status": "ok"
+  },
+  {
+   "type": "verify",
+   "check": "gate2",
+   "status": "failed"
+  },
+  {
+   "type": "retry",
+   "tool": "render",
+   "status": "ok"
+  },
+  {
+   "type": "verify",
+   "check": "gate2",
+   "status": "failed"
+  },
+  {
+   "type": "retry",
+   "tool": "render",
+   "status": "ok"
+  },
+  {
+   "type": "verify",
+   "check": "gate2",
+   "status": "failed"
+  },
+  {
+   "type": "retry",
+   "tool": "render",
+   "status": "ok"
+  },
+  {
+   "type": "verify",
+   "check": "gate2",
+   "status": "partial"
+  },
+  {
+   "type": "verify",
+   "check": "gate1",
+   "status": "passed"
+  },
+  {
+   "type": "handoff",
+   "tool": "owner",
+   "status": "ok"
+  },
+  {
+   "type": "observe",
+   "status": "denied"
+  },
+  {
+   "type": "final",
+   "status": "failed"
+  }
+ ]
+}

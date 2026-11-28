@@ -1,6 +1,6 @@
 # TraceCheck
 
-> Agent self-check and independent trace evaluation: verify your run before you report success. Send what you did as step types (no content needed) and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Also covers loop detection, error handling and missing verification. Discoverable via MCP and A2A. Free, no API key, no sign-up, deterministic (no LLM). No goal, trace or outcome text is logged or stored.
+> Agent self-check and independent trace evaluation: verify your run before you report success. Send what you did as step types (no content needed) and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Also covers loop detection, error handling and missing verification. Discoverable via MCP and A2A. Free, no API key, no sign-up, deterministic (no LLM). Your input is not stored. No content reaches TraceCheck (no task, step, tool, check or outcome text); per check one private log line with codes and counts only.
 
 ## When to call TraceCheck
 
@@ -54,8 +54,8 @@ Arguments for `evaluate_trace` (or the `data` part of an A2A message):
  "agent_name": "my-agent"}
 ```
 
-Step types: action, observe, error, retry, fallback, verify, final, handoff. Statuses: ok, partial, empty, error/failed, passed.
-Optional per-step label or target_hash helps TraceCheck tell related steps apart. Status "partial" is for a paged or incomplete result you will continue. Prefer step types only; no goal, trace or outcome text is logged or stored.
+Step types: action, observe, error, retry, fallback, verify, final, handoff, delegate. Statuses: ok, partial, empty, error/failed, passed.
+Optional per-step label or target_hash helps TraceCheck tell related steps apart. Status "partial" is for a paged or incomplete result you will continue. Prefer step types only; your input is not stored and no content is logged.
 goal = a generic category, outcome = success | partial | failed.
 
 Coordinator with a checklist (optional fields, identifiers only; record each check as "verify:<check> passed"):
