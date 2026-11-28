@@ -6,17 +6,18 @@ This page says exactly what the hosted service (`https://tracecheck-mcp.onrender
 ## What you send, what is kept
 
 - You send a goal category, step types with optional identifiers and statuses, and an outcome status.
-- **Stored: nothing.** There is no database and no user account. Results are computed and returned.
-- **Logged: codes and counts only.** One line per check, with the fields listed below. Never the goal, the trace, the outcome or any step text.
+- **Your input is not stored.** No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text. There is no user account.
+- **Logged: codes and counts only.** For each check we privately keep one log line with the fields listed below. We use these lines only to improve the checks and never share or sell them.
+- **Retention:** codes and counts are kept indefinitely; the link to your `agent_id` is removed after 12 months.
 - A step can only carry identifiers. In `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring, and labels are always reduced to a hash. Other fields are ignored.
 - Free-text traces are accepted for compatibility, are scored in memory and are not logged. Prefer step types.
 
-## The exact log line
+## The exact log line today (v0.5.7)
 
-One `TRACECHECK_CALL` line per evaluation (the same fields are written to a local `calls.jsonl` on the instance):
+One `TRACECHECK_CALL` line per evaluation (the same fields are written to a local `calls.jsonl` on the instance). This is the line as logged on the hosted service today:
 
 ```
-TRACECHECK_CALL {"event_id": "2fd1de1642144bbc", "event_type": "call", "ts_utc": "2026-11-28T09:35:59.066981Z", "timestamp": "2026-11-28T09:35:59.066981Z", "schema_version": 1, "server_version": "0.5.5", "version": "0.5.5", "scoring_version": "0.5.5", "agent_id": "ag_x", "agent_id_source": null, "agent_kind": "agent", "agent_name": "other", "client_family": "x", "goal_category": null, "arg_shape": "privacy_light", "step_count": 2, "error_count": 0, "retry_count": 0, "has_verify": true, "step_pattern": "ac>ve", "score": 67, "dimensions": {"goal_clarity": 85, "observability": 25, "efficiency": 60, "error_recovery": null, "goal_alignment": 100}, "issue_count": 1, "issue_codes": ["too_few_steps"], "fix_ids": ["fix_add_steps"], "need_id": null, "knowledge_match": false, "benchmark_given": false, "prev_score_same_agent_need": null, "score_delta": null, "issues_resolved": null, "explicit_feedback": null, "previous_need_id": null, "returning": null, "trace_length": 32, "privacy_mode": true, "context": null, "client_name": "x", "client_version": "1", "transport": "http", "user_agent": "pytest/1", "ip_hash": "abc"}
+TRACECHECK_CALL {"event_id": "2fd1de1642144bbc", "event_type": "call", "ts_utc": "2026-11-28T19:17:10.986866Z", "timestamp": "2026-11-28T19:17:10.986866Z", "schema_version": 1, "server_version": "0.5.7", "version": "0.5.7", "scoring_version": "0.5.7", "agent_id": "ag_x", "agent_id_source": null, "agent_kind": "agent", "agent_name": "other", "client_family": "x", "goal_category": null, "arg_shape": "privacy_light", "step_count": 2, "error_count": 0, "retry_count": 0, "has_verify": true, "step_pattern": "ac>ve", "score": 67, "dimensions": {"goal_clarity": 85, "observability": 25, "efficiency": 60, "error_recovery": null, "goal_alignment": 100}, "issue_count": 1, "issue_codes": ["too_few_steps"], "fix_ids": ["fix_add_steps"], "need_id": null, "knowledge_match": false, "benchmark_given": false, "prev_score_same_agent_need": null, "score_delta": null, "issues_resolved": null, "explicit_feedback": null, "previous_need_id": null, "returning": null, "trace_length": 32, "privacy_mode": true, "context": null, "client_name": "x", "client_version": "1", "transport": "http", "user_agent": "pytest/1", "ip_hash": "abc"}
 ```
 
 | Field | Meaning |
@@ -36,7 +37,13 @@ TRACECHECK_CALL {"event_id": "2fd1de1642144bbc", "event_type": "call", "ts_utc":
 | `knowledge_match`, `benchmark_given` | Whether benchmark data was available for your check. |
 | `context` | Only when you send `expected_checks`, `out_of_scope`, `in_scope` or `open_blockers`: counts only (`expected_checks_n`, `passed_checks_n`, `scope_given`, `scope_exceeded_n`, `open_blockers_n`). The check, tool and blocker ids themselves are never logged. Otherwise `null`. |
 
+Today's line records the task type (`goal_category`), step-type initials (`step_pattern`) and counts, the score and the issue codes. It does not yet include step statuses, the claimed outcome, the verdict, or per-check sequence numbers.
+
 An argument of the wrong type gets a plain JSON error that names the argument only; the value you sent is not repeated in the answer or the log.
+
+## What will change in 0.6.0
+
+From 0.6.0, the same content-free rule holds, and the log line will also record step statuses, the claimed outcome and the verdict as codes, plus sequence numbers within that single check (step 1, 2, 3) — never tool or check names. The exact 0.6.0 log line will be published here before that deploy.
 
 ## Counters
 
@@ -49,9 +56,10 @@ For service health and for knowing whether the service is findable and used, the
 
 ## What we do not do
 
-- No goal, trace, outcome or step text is logged or stored.
+- No goal, trace, outcome or step text is logged or stored. No tool or check names are logged.
 - No raw IP address is logged or stored.
 - No account, key or cookie is needed or set.
+- Log lines are never shared or sold; they are used only to improve the checks.
 - The service does not call other services with what you send.
 
 The scoring code is open source. Questions or concerns: open an issue at https://github.com/TGS-checker/tracecheck-mcp/issues.
