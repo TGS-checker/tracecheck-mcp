@@ -2226,6 +2226,7 @@ def _list_of(check, max_len=200):
     return lambda v: isinstance(v, list) and len(v) <= max_len and all(check(x) for x in v)
 
 
+TRANSPORTS = ("http", "stdio", "a2a", "a2a-jsonrpc", "streamable-http")
 _DIMENSIONS = ("goal_clarity", "observability", "error_recovery", "goal_alignment", "efficiency")
 _SLOT_STATUSES = ("passed", "missing", "failed", "unconfirmed", "reported_open")
 LOG_FIELDS = {
@@ -2275,7 +2276,7 @@ LOG_FIELDS = {
                               and _opt(_IS_NEED)(v["need_id"]) and _opt(_IS_NEED)(v["previous_need_id"])
                               and _list_of(_str_in(FIXES), 10)(v["prev_fix_ids"]),
     "log_dropped": _list_of(_RE(r"[a-z_]{1,40}"), 80),
-    "client_name": _IS_CLIENT, "client_version": _IS_CLIENT, "transport": _str_in(("http", "stdio")),
+    "client_name": _IS_CLIENT, "client_version": _IS_CLIENT, "transport": _str_in(TRANSPORTS),
     "user_agent": _IS_CLIENT, "ip_hash": _RE(r"[A-Za-z0-9]{1,64}"),
 }
 

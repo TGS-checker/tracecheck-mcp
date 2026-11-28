@@ -59,7 +59,7 @@ TRACECHECK_CALL {"event_id": "2fd1de1642144bbc", "event_type": "call", "ts_utc":
 | `client_family` | Coarse client family such as `python-httpx` or `claude-code`. |
 | `client_name`, `client_version`, `user_agent` | What your MCP client or HTTP library reports about itself (client info and the `User-Agent` header, up to 200 characters). Do not put content there. |
 | `ip_hash` | A salted hash of network address and user agent, only when the operator has configured a salt. The address itself is never logged. |
-| `transport` | `http` or `stdio`. |
+| `transport` | `http`, `stdio`, `a2a`, `a2a-jsonrpc` or `streamable-http`: how the call arrived. |
 | `goal_category` | The generic category derived from your goal, not your goal text. |
 | `arg_shape`, `step_count`, `error_count`, `retry_count`, `has_verify`, `step_pattern`, `trace_length`, `privacy_mode` | The shape of the trace: counts and type initials only, no tool names. |
 | `score`, `dimensions`, `issue_count`, `issue_codes`, `fix_ids` | The result: numbers and public codes. |

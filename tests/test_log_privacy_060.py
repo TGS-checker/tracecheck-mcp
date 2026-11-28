@@ -91,3 +91,24 @@ def test_check_log_line_script_accepts_a_real_line(tmp_path):
     res = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_log_line.py"), str(f)], capture_output=True,
                          text=True, cwd=ROOT)
     assert res.returncode == 1
+
+
+def test_a2a_and_mcp_calls_log_without_dropped_fields():
+    from starlette.testclient import TestClient
+    out = io.StringIO()
+    old = server._CALL_STREAM
+    server._CALL_STREAM = out
+    try:
+        with TestClient(server.build_http_app()[0]) as c:
+            body = {"message": {"role": "user", "messageId": "m1", "parts": [{"data": {
+                "goal": "canary data lookup", "trace": "action:canary_search ok > verify passed", "outcome": "success",
+                "agent_name": "pytest-a2a"}}]}}
+            c.post("/a2a/message:send", json=body)
+            c.post("/a2a", json={"jsonrpc": "2.0", "id": 1, "method": "message/send", "params": body})
+    finally:
+        server._CALL_STREAM = old
+    lines = [json.loads(l.split(" ", 1)[1]) for l in out.getvalue().splitlines() if l.startswith("TRACECHECK_CALL ")]
+    assert len(lines) == 2
+    for entry in lines:
+        assert "log_dropped" not in entry and entry["transport"] in server.TRANSPORTS
+        assert "canary" not in json.dumps({k: v for k, v in entry.items() if k != "agent_name"})
