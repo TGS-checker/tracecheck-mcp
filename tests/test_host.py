@@ -11,6 +11,7 @@ SAMPLE = {
     "goal": "data lookup",
     "trace": "action:search ok > error > retry > verify passed",
     "outcome": "success",
+    "expected_checks": ["reviewed"],
 }
 
 
@@ -38,10 +39,10 @@ def assert_actionable(data: dict) -> dict:
     assert "links" not in payload
     args = example.get("arguments") or example
     assert example.get("name", "evaluate_trace") == "evaluate_trace"
-    assert "action:search ok" in str(args.get("trace", args))
+    assert "update_page" in str(args.get("trace", args))
     blob = json.dumps(payload)
     # No large duplicated blocks.
-    assert blob.count("action:search ok") <= 2
+    assert blob.count("update_page") <= 2
     return payload
 
 
@@ -243,13 +244,13 @@ def test_missing_fields_tool_result_is_error(client):
     assert "evaluate_trace" in text or "action:search ok" in text
 
 
-def test_schema_leads_with_privacy_light_example():
+def test_schema_leads_with_rails_example():
     schema = server.get_trace_schema()
     example = schema["example_call"]
-    assert example["goal"] == "data lookup"
+    assert example["goal"] == "content"
     assert example["outcome"] == "success"
-    assert schema.get("recommended_format") == "privacy_light"
+    assert isinstance(example["trace"], list) and example["trace"][0]["type"] == "observe"
+    assert example["expected_checks"]
+    assert schema.get("rails") == "v1" and schema.get("recommended_format") == "rails_v1"
     assert "example_call_with_content" not in schema
-    note = json.dumps(schema.get("content_fields") or "").lower()
-    assert "optional" in note
-    assert "label" in json.dumps(schema).lower() or "target_hash" in json.dumps(schema).lower()
+    assert "goal_other" in schema["arguments"] and "expected_checks" in schema["arguments"]

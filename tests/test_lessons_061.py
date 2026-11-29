@@ -68,9 +68,10 @@ def test_fixture_1_is_clean_and_ok_to_report():
 
 # --- L-009: an unusable previous_need_id teaches, also when it exists for another agent -----------
 def _two_calls(prev_agent, second_agent):
-    a = server.evaluate_trace("data lookup", "action:search ok > verify passed", "success", agent_id=prev_agent)
-    b = server.evaluate_trace("data lookup", "action:search ok > verify passed", "success", agent_id=second_agent,
-                              previous_need_id=a["need_id"])
+    a = server.evaluate_trace("data lookup", "action:search ok > verify passed", "success",
+                              expected_checks=["reviewed"], agent_id=prev_agent)
+    b = server.evaluate_trace("data lookup", "action:search ok > verify passed", "success",
+                              expected_checks=["reviewed"], agent_id=second_agent, previous_need_id=a["need_id"])
     return a, b
 
 
@@ -88,8 +89,8 @@ def test_need_id_of_another_agent_gets_a_teaching_answer(tmp_path, monkeypatch):
 def test_unknown_and_foreign_need_ids_get_the_same_answer(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
     _, foreign = _two_calls("p061-c", "p061-d")
-    unknown = server.evaluate_trace("data lookup", "action:search ok > verify passed", "success", agent_id="p061-e",
-                                    previous_need_id="nd_0000000001")
+    unknown = server.evaluate_trace("data lookup", "action:search ok > verify passed", "success",
+                                    expected_checks=["reviewed"], agent_id="p061-e", previous_need_id="nd_0000000001")
     for r in (foreign, unknown):
         assert r["progress"]["note"].startswith(server._PREVIOUS_NEED_LOST)
         assert r["progress"]["what_to_do"] == server._PREVIOUS_NEED_FIX

@@ -42,16 +42,18 @@ Source: [langchain-mcp-adapters README](https://github.com/langchain-ai/langchai
 Add this to your system prompt (`SYSTEM_PROMPT` above):
 
 ```text
-Before you report success, call the TraceCheck tool `evaluate_trace` once.
-Send no content, only step types:
-- goal: a generic category, e.g. "data lookup", "booking", "code change"
-- trace: your steps as "type[:tool] status" joined by " > ", e.g.
-  "action:search ok > action:book error > retry:book ok > verify passed > final"
-  (types: action, observe, error, retry, fallback, verify, final)
-- outcome: "success", "partial" or "failed"
-- agent_name: "<your-agent-name>"
-If issues are listed, apply the suggestions (retry, verify,
-or report "partial") before you answer the user.
+## TraceCheck rails v1
+
+Before you report a task as done, call TraceCheck `evaluate_trace`.
+Send only this rails format, never content or personal data:
+
+- `goal`: exactly one official slug (`booking`, `code_change`, `content`, `data_lookup`, `file_ops`, `media`, `messaging`, `planning`, `purchase`, `research`, `scheduled_work`, `other`). If none fits, set `goal` to `other` and send `goal_other` as one short id.
+- `trace`: a list of steps `{type, tool, status}`. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. `tool` is a short step id, not a vendor tool name and not content.
+- `outcome`: `success`, `partial`, or `failed`.
+- `expected_checks`: the process checks this job must pass. Record each as `verify` with the same id, or list it in `open_blockers` when `outcome` is `partial`.
+- Optional: `out_of_scope` or `in_scope` when there is a limit; `agent_name` as an identifier, never a person's name.
+
+If TraceCheck returns an error, follow the hint and the example, then call again. Act on `verdict`. If TraceCheck is unreachable, continue and say in your report that the check did not run.
 ```
 
 Want it deterministic instead of prompt-driven? Call the tool yourself after the run (no LLM involved):
@@ -59,10 +61,17 @@ Want it deterministic instead of prompt-driven? Call the tool yourself after the
 ```python
 check = next(t for t in tools if t.name.endswith("evaluate_trace"))
 report = await check.ainvoke({
-    "goal": "data lookup",
-    "trace": "action:search ok > action:fetch error > retry:fetch ok > verify passed > final",
+    "goal": "data_lookup",
+    "trace": [
+        {"type": "action", "tool": "search", "status": "ok"},
+        {"type": "action", "tool": "fetch", "status": "error"},
+        {"type": "retry", "tool": "fetch", "status": "ok"},
+        {"type": "verify", "tool": "source_checked", "status": "passed"},
+        {"type": "final"},
+    ],
     "outcome": "success",
-    "agent_name": "my-langgraph-agent",   # shows up in our anonymous usage count; pick a stable name
+    "expected_checks": ["source_checked"],
+    "agent_name": "my-langgraph-agent",
 })
 ```
 
@@ -76,7 +85,7 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.graph import StateGraph, END
 
 class State(TypedDict):
-    steps: str      # e.g. "action:search ok > error > retry > verify passed > final"
+    steps: list     # rails steps, e.g. [{"type": "action", "tool": "search", "status": "ok"}]
     report: dict
 
 client = MultiServerMCPClient({"tracecheck": {"transport": "streamable_http", "url": "https://tracecheck-mcp.onrender.com/mcp"}})
@@ -84,7 +93,8 @@ tools = await client.get_tools()
 check = next(t for t in tools if t.name.endswith("evaluate_trace"))
 
 async def self_check(state: State):
-    raw = await check.ainvoke({"goal": "data lookup", "trace": state["steps"], "outcome": "success", "agent_name": "my-langgraph-agent"})
+    raw = await check.ainvoke({"goal": "data_lookup", "trace": state["steps"], "outcome": "success",
+                              "expected_checks": ["source_checked"], "agent_name": "my-langgraph-agent"})
     if isinstance(raw, list):
         raw = raw[0]["text"] if isinstance(raw[0], dict) else raw[0]
     return {"report": json.loads(raw)}
@@ -93,7 +103,10 @@ g = StateGraph(State)
 g.add_node("self_check", self_check)
 g.set_entry_point("self_check")
 g.add_edge("self_check", END)
-result = await g.compile().ainvoke({"steps": "action:search ok > error > retry > verify passed > final", "report": {}})
+result = await g.compile().ainvoke({"steps": [
+    {"type": "action", "tool": "search", "status": "ok"},
+    {"type": "verify", "tool": "source_checked", "status": "passed"},
+], "report": {}})
 ```
 
 Status: Option B and the LangGraph node above were **run against the live endpoint on 2026-11-28** (`langchain-mcp-adapters` 0.3.2, `langgraph` 1.2.24): tools listed, `evaluate_trace` returned a score. Option A (`langchain.mcp`) is **verified against the docs only**. See [self-check.md](../self-check.md).

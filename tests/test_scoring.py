@@ -1,5 +1,7 @@
 """Basic scoring: good vs bad traces, loop-detector regressions, malformed input."""
 
+import json
+
 import server
 
 # Built from the pod-geldverdiener tester report (v0.4.3 false positive / false negative).
@@ -30,21 +32,17 @@ IDENTICAL_SHELL_ERROR_TRACE = (
 )
 
 
-def test_good_trace_scores_higher_than_bad_trace():
+def test_good_trace_scores_and_free_text_is_not_scored():
     example = server.TRACE_SCHEMA["example_call"]
     good = server.score_trace(example["goal"], example["trace"], example["outcome"])
-    bad = server.score_trace(
-        "do it",
-        "1. tried\n2. error timeout",
-        "success done",
-    )
+    secret = "1. tried the hidden plan"
+    bad = server.score_trace("do it", secret + "\n2. error timeout", "success done")
 
     assert "error" not in good
-    assert "error" not in bad
-    assert isinstance(good["score"], int)
-    assert isinstance(bad["score"], int)
-    assert 0 <= bad["score"] < good["score"] <= 100
+    assert isinstance(good["score"], int) and 0 <= good["score"] <= 100
     assert good.get("scoring_version") == server.SCORING_VERSION
+    assert bad["reason"] == "invalid_rails" and "score" not in bad and bad["hint"] and bad["example"]
+    assert secret not in json.dumps(bad)
 
 
 def test_malformed_input_returns_clear_error_without_crashing():

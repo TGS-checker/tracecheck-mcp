@@ -38,17 +38,19 @@ def test_error_recovery_applicable_stays_numeric_and_has_no_reason():
     assert "not_applicable" not in r and "not_applicable_reason" not in r
 
 
-def test_not_applicable_also_on_free_text():
+def test_free_text_is_not_scored():
+    secret = "Verified: price matches the page for Alice"
     r = server.score_trace("Find the cheapest direct flight AMS to LIS and report price",
-                           "1. search flights returned 5 results\n2. picked the cheapest\nVerified: price matches the page",
+                           "1. search flights returned 5 results\n2. picked the cheapest\n" + secret,
                            "Cheapest direct flight AMS-LIS is 89 EUR, verified on the page")
-    assert not r["privacy_mode"]
-    assert r["dimensions"]["error_recovery"] is None and r["not_applicable"] == ["error_recovery"]
+    assert r["reason"] == "invalid_rails" and "score" not in r and r["hint"] and r["example"]
+    assert secret not in json.dumps(r) and "Alice" not in json.dumps(r)
 
 
 def test_event_log_accepts_null_dimension(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
-    server.evaluate_trace("media production", "action:render ok > observe ok > verify passed", "success", agent_id="p052a")
+    server.evaluate_trace("media production", "action:render ok > observe ok > verify passed", "success",
+                          expected_checks=["reviewed"], agent_id="p052a")
     rows = [json.loads(l) for l in (tmp_path / "c.jsonl").read_text().splitlines() if l.strip()]
     assert rows[-1]["dimensions"]["error_recovery"] is None
 
@@ -56,8 +58,10 @@ def test_event_log_accepts_null_dimension(tmp_path, monkeypatch):
 # --- (b) progress per goal type only ---------------------------------------------------------------------
 def test_progress_without_previous_need_id_does_not_compare_across_goal_types(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
-    server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="p052b")
-    b = server.evaluate_trace("media production", "action:render ok > verify passed", "success", agent_id="p052b")
+    server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                          expected_checks=["reviewed"], agent_id="p052b")
+    b = server.evaluate_trace("media production", "action:render ok > verify passed", "success",
+                              expected_checks=["reviewed"], agent_id="p052b")
     p = b["progress"]
     assert p["same_goal_category"] is False and p["compared_via"].startswith("agent_id")
     assert p["score_delta"] is None and p["resolved"] is None and p["still_open"] is None and p["new"] is None
@@ -66,13 +70,14 @@ def test_progress_without_previous_need_id_does_not_compare_across_goal_types(tm
 
 def test_progress_same_goal_type_lists_codes_and_names_the_basis(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
-    a = server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="p052c")
-    b = server.evaluate_trace("data lookup", "action:search ok > observe ok > action:fetch ok > verify passed", "success",
-                              agent_id="p052c")
+    a = server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                              expected_checks=["reviewed"], agent_id="p052c")
+    b = server.evaluate_trace("data lookup", "action:search ok > observe ok > action:fetch ok > verify:reviewed passed", "success",
+                              expected_checks=["reviewed"], agent_id="p052c")
     assert b["progress"]["compared_via"].startswith("agent_id") and isinstance(b["progress"]["score_delta"], int)
     assert "missing_verification" in b["progress"]["resolved"] and b["progress"]["still_open"] == []
-    c = server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="p052c",
-                              previous_need_id=b["need_id"])
+    c = server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                              expected_checks=["reviewed"], agent_id="p052c", previous_need_id=b["need_id"])
     assert c["progress"]["compared_via"] == "previous_need_id" and "missing_verification" in c["progress"]["new"]
     assert a["need_id"] != b["need_id"]
 
@@ -143,7 +148,7 @@ def test_new_code_scores_with_an_old_config_without_errors(monkeypatch):
 def test_fallback_has_the_new_key_and_versions_agree():
     assert "obs_verify_kind_bonus" in FALLBACK["steps"]
     root = pathlib.Path(__file__).resolve().parent.parent
-    assert server.VERSION == "0.6.5" and server.SCORING_VERSION == "0.6.1"
+    assert server.VERSION == "0.7.0" and server.SCORING_VERSION == "0.6.1"
     assert f'version = "{server.VERSION}"' in (root / "pyproject.toml").read_text()
 
 

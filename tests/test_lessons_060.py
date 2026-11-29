@@ -80,11 +80,13 @@ def test_l007_schedule_change_is_planning_not_booking():
     assert "booking" not in texts.lower()
 
 
-def test_unclear_task_type_gets_no_benchmark_and_a_hint():
-    r = server.serve_evaluation("xyzzy", "action:a ok > verify passed > final", "success", agent_name="pytest-060")
-    assert r["task_type"] == {"category": "other", "confidence": "low"}
-    assert r["benchmark"]["n"] == 0 and "goal_hint" in r and "planning" in r["goal_hint"]
-    clear = server.serve_evaluation("code change", "action:a ok > verify passed > final", "success", agent_name="pytest-060")
+def test_unknown_goal_is_a_teaching_error_and_a_listed_slug_is_scored():
+    r = server.serve_evaluation("xyzzy", "action:a ok > verify passed > final", "success",
+                                expected_checks=["reviewed"], agent_name="pytest-060")
+    assert r["reason"] == "invalid_rails" and "score" not in r and r["hint"] and r["example"]
+    assert "xyzzy" not in json.dumps(r)
+    clear = server.serve_evaluation("code change", "action:a ok > verify:reviewed passed > final", "success",
+                                    expected_checks=["reviewed"], agent_name="pytest-060")
     assert "goal_hint" not in clear and clear["task_type"]["category"] == "code_change"
 
 

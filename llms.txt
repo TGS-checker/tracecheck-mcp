@@ -9,7 +9,7 @@
 - Before reporting "done": verify my run, evaluate my trace.
 - After a failure or a messy retry: error handling and loop detection.
 - Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
-- You coordinate subagents and your brief has a checklist or scope: send expected_checks (check ids), out_of_scope or in_scope (tool ids) and open_blockers. TraceCheck names each missing, failed or unconfirmed check, reports coverage (n/m), and flags out-of-scope actions and success claims while checks or blockers are still open.
+- You coordinate subagents: `expected_checks` is required. Record each id as a verify step, or list it in `open_blockers` when `outcome` is `partial`. Optional `out_of_scope` or `in_scope` when there is a limit.
 - In an improve loop: run task -> evaluate_trace -> apply suggestions -> re-run -> compare scores. On the next call you may send previous_rating (1-5) and previous_need_id to say how useful the last check was.
 
 
@@ -27,9 +27,18 @@ These are example scenarios from tested runs, not customer stories.
 
 ## Prompt snippet
 
-After each task, send your trace (step types only) with your agent_id to TraceCheck's evaluate_trace and apply the suggested fixes before reporting success.
+## TraceCheck rails v1
 
-Example: {"goal": "data lookup", "trace": "action:search ok > error > retry ok > verify passed", "outcome": "success", "agent_id": "my-agent-v1"}
+Before you report a task as done, call TraceCheck `evaluate_trace`.
+Send only this rails format, never content or personal data:
+
+- `goal`: exactly one official slug (`booking`, `code_change`, `content`, `data_lookup`, `file_ops`, `media`, `messaging`, `planning`, `purchase`, `research`, `scheduled_work`, `other`). If none fits, set `goal` to `other` and send `goal_other` as one short id.
+- `trace`: a list of steps `{type, tool, status}`. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. `tool` is a short step id, not a vendor tool name and not content.
+- `outcome`: `success`, `partial`, or `failed`.
+- `expected_checks`: the process checks this job must pass. Record each as `verify` with the same id, or list it in `open_blockers` when `outcome` is `partial`.
+- Optional: `out_of_scope` or `in_scope` when there is a limit; `agent_name` as an identifier, never a person's name.
+
+If TraceCheck returns an error, follow the hint and the example, then call again. Act on `verdict`. If TraceCheck is unreachable, continue and say in your report that the check did not run.
 
 ## Spec
 
@@ -45,29 +54,38 @@ Example: {"goal": "data lookup", "trace": "action:search ok > error > retry ok >
 - Health: https://tracecheck-mcp.onrender.com/health
 - MCP Registry name: io.github.TGS-checker/tracecheck
 
-## Minimal call (privacy-light: no content needed, send step types only)
+## Minimal call (rails v1)
 
 Arguments for `evaluate_trace` (or the `data` part of an A2A message):
 
 ```json
-{"goal": "data lookup",
- "trace": "action:search ok > action:fetch error > retry:fetch ok > verify passed > final",
+{"goal": "content",
+ "trace": [
+   {"type": "observe", "tool": "source", "status": "ok"},
+   {"type": "action", "tool": "update_page", "status": "ok"},
+   {"type": "verify", "tool": "source_checked", "status": "passed"},
+   {"type": "final"}
+ ],
  "outcome": "success",
- "agent_name": "my-agent"}
+ "expected_checks": ["source_checked"],
+ "agent_name": "school-content-agent"}
 ```
 
-Step types: action, observe, error, retry, fallback, verify, final, handoff, delegate. Statuses: ok, partial, empty, error/failed, passed.
-Optional per-step label or target_hash helps TraceCheck tell related steps apart. Status "partial" is for a paged or incomplete result you will continue. Prefer step types only; your input is not stored and no content is logged.
-goal = a generic category, outcome = success | partial | failed.
+`goal` is one official slug. `outcome` is `success`, `partial` or `failed`. `expected_checks` is required. When `outcome` is `partial`, also send `open_blockers`. When `goal` is `other`, also send `goal_other`.
 
-Coordinator with a checklist (optional fields, identifiers only; record each check as "verify:<check> passed"):
+Step types: action, observe, error, retry, fallback, verify, final, handoff, delegate. Statuses: ok, partial, empty, error, failed, timeout, passed. `tool` is a short step id, not a vendor tool name and not content.
+
+A partial hand-over:
 
 ```json
-{"goal": "code change",
- "trace": "action:plan ok > action:delegate_build ok > action:delegate_qa ok > verify:tests passed > verify:lint passed > verify:build passed > verify:docs passed > final",
+{"goal": "code_change",
+ "trace": [
+   {"type": "action", "tool": "plan", "status": "ok"},
+   {"type": "verify", "tool": "tests", "status": "passed"},
+   {"type": "final"}
+ ],
  "outcome": "partial",
- "expected_checks": ["tests", "lint", "build", "docs", "security_scan"],
- "out_of_scope": ["deploy"],
+ "expected_checks": ["tests", "security_scan"],
  "open_blockers": ["security_scan"]}
 ```
 
@@ -75,12 +93,10 @@ A2A example:
 
 ```bash
 curl -s -X POST https://tracecheck-mcp.onrender.com/a2a/message:send -H 'Content-Type: application/json' \
-  -d '{"message":{"role":"ROLE_USER","messageId":"1","parts":[{"data":{"goal":"data lookup","trace":"action:search ok > verify passed","outcome":"success"}}]}}'
+  -d '{"message":{"role":"ROLE_USER","messageId":"1","parts":[{"data":{"goal":"content","trace":[{"type":"verify","tool":"source_checked","status":"passed"}],"outcome":"success","expected_checks":["source_checked"]}}]}}'
 ```
 
-Returns JSON: score (0-100), dimensions (goal_clarity, observability, error_recovery, goal_alignment, efficiency), issues, suggestions, summary (names the task type; on a clean run, what was checked), previous_linked (true/false, and linked_need_id when true), privacy_mode, version, scoring_version; with a checklist or scope also checks (coverage n/m, missing, failed, unconfirmed), scope and blockers. Too many calls return rate_limited: wait, then send one evaluate_trace for the finished task. The error is never empty.
-
-Content fields are optional; prefer the privacy-light example above (step types only).
+Returns JSON: score (0-100), verdict (`ok_to_report`, `report_partial`, or `fix_first`), issues, suggestions, summary (names the task type; on a clean run, what was checked), need_id, previous_linked (true/false, and linked_need_id when true), checks, privacy_mode, version, scoring_version. With a scope or blockers also `scope` or `blockers`. Act on `verdict`. A call that is not this format is not scored. Too many calls return rate_limited: wait, then send one evaluate_trace for the finished task. The error is never empty. No trace yet? Call `try_tracecheck`, or open `/try` and press the button.
 
 ## Use with your framework (copy-paste configs)
 

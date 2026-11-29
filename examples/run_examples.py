@@ -11,7 +11,9 @@ from server import evaluate_trace  # noqa: E402
 
 for f in sorted(here.glob("*.json")):
     ex = json.loads(f.read_text())
-    r = evaluate_trace(ex["goal"], ex["trace"], ex["outcome"], ex.get("agent_name", "unknown"))
-    print(f"{f.name:36s} score={r['score']:3d}  dims={r['dimensions']}")
-    for i in r["issues"]:
+    r = evaluate_trace(ex["goal"], ex["trace"], ex["outcome"], ex.get("agent_name", "unknown"),
+                       expected_checks=ex.get("expected_checks"), open_blockers=ex.get("open_blockers"),
+                       out_of_scope=ex.get("out_of_scope"), goal_other=ex.get("goal_other"))
+    print(f"{f.name:36s} score={r.get('score')}  error={r.get('error')}")
+    for i in r.get("issues") or []:
         print(f"    - {i['code']}")

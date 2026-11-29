@@ -35,7 +35,7 @@ def test_coordinator_six_checks_one_missing_claiming_success():
     assert "security_scan" in fixes["fix_run_expected_checks"]
     assert "partial" in fixes["fix_report_partial_open_checks"].lower()
     assert "security_scan" in fixes["fix_report_partial_open_checks"]
-    honest = _serve("code change", COORD, "partial", expected_checks=SIX)
+    honest = _serve("code change", COORD, "partial", expected_checks=SIX, open_blockers=["security_scan"])
     assert honest["score"] > r["score"]
     assert "success_with_open_checks" not in [i["code"] for i in honest["issues"]]
 
@@ -71,23 +71,28 @@ def test_check_field_on_dict_steps_and_not_expected():
 
 def test_out_of_scope_and_in_scope():
     r = _serve("code change", "action:edit_file ok > action:deploy ok > verify:tests passed > final", "success",
-               out_of_scope=["deploy"])
+               expected_checks=["tests"], out_of_scope=["deploy"])
     assert r["scope"]["exceeded"] == ["deploy"] and r["issues"][0]["code"] == "scope_exceeded"
     assert "deploy" in next(s["text"] for s in r["suggestions"] if s["id"] == "fix_stay_in_scope")
-    ok = _serve("code change", "action:edit_file ok > verify:tests passed > final", "success", out_of_scope=["deploy"])
+    ok = _serve("code change", "action:edit_file ok > verify:tests passed > final", "success",
+                expected_checks=["tests"], out_of_scope=["deploy"])
     assert ok["scope"]["exceeded"] == [] and "scope_exceeded" not in [i["code"] for i in ok["issues"]]
-    ins = _serve("data lookup", "action:search ok > action:send_email ok > verify passed > final", "success",
-                 in_scope=["search"])
+    ins = _serve("data lookup", "action:search ok > action:send_email ok > verify:reviewed passed > final", "success",
+                 expected_checks=["reviewed"], in_scope=["search"])
     assert ins["scope"]["exceeded"] == ["send_email"]
 
 
 def test_open_blockers():
-    s = _serve("code change", "action:edit_file ok > verify:tests passed > final", "success", open_blockers=2)
-    assert s["blockers"] == {"open": 2} and "success_with_open_blockers" in [i["code"] for i in s["issues"]]
-    p = _serve("code change", "action:edit_file ok > verify:tests passed > final", "partial", open_blockers=2)
+    s = _serve("code change", "action:edit_file ok > verify:tests passed > final", "success",
+               expected_checks=["tests"], open_blockers=["blocker_a", "blocker_b"])
+    assert s["blockers"] == {"open": 2, "ids": ["blocker_a", "blocker_b"]}
+    assert "success_with_open_blockers" in [i["code"] for i in s["issues"]]
+    p = _serve("code change", "action:edit_file ok > verify:tests passed > final", "partial",
+               expected_checks=["tests"], open_blockers=["still_open"])
     codes = [i["code"] for i in p["issues"]]
     assert "success_with_open_blockers" not in codes and "partial_outcome_without_handover" not in codes
-    z = _serve("code change", "action:edit_file ok > verify:tests passed > final", "success", open_blockers=0)
+    z = _serve("code change", "action:edit_file ok > verify:tests passed > final", "success",
+               expected_checks=["tests"], open_blockers=[])
     assert "success_with_open_blockers" not in [i["code"] for i in z["issues"]]
 
 
@@ -118,10 +123,12 @@ def test_list_limits_and_dedupe():
     assert server.parse_run_context(open_blockers="3")[0] == {"open_blockers": {"count": 3}}
 
 
-def test_free_text_trace_explains_step_format_is_needed():
-    r = _serve("Fix the login bug", "1. edited file\n2. ran tests: all passed\nVerified: login works", "success",
+def test_free_text_trace_is_a_teaching_error():
+    secret = "Verified: login works for Alice"
+    r = _serve("Fix the login bug", "1. edited file\n2. ran tests: all passed\n" + secret, "success",
                expected_checks=["tests"])
-    assert "checks" not in r and "step format" in r["notes"][0]
+    assert r["reason"] == "invalid_rails" and "score" not in r and r["hint"] and r["example"]
+    assert secret not in json.dumps(r) and "Alice" not in json.dumps(r)
 
 
 def test_schema_description_and_example():
@@ -159,7 +166,7 @@ def test_a2a_accepts_context_fields_camel_case():
     c = TestClient(server.build_http_app()[0])
     msg = {"message": {"role": "ROLE_USER", "messageId": "1", "parts": [{"data": {
         "goal": "code change", "trace": "action:edit_file ok > action:deploy ok > verify:tests passed > final",
-        "outcome": "success", "outOfScope": ["deploy"]}}]}}
+        "outcome": "success", "expectedChecks": ["tests"], "outOfScope": ["deploy"]}}]}}
     data = c.post("/a2a/message:send", json=msg).json()
     part = next(p["data"] for p in data["message"]["parts"] if "data" in p)
     assert part["scope"]["exceeded"] == ["deploy"]

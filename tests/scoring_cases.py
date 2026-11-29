@@ -9,18 +9,31 @@ import pathlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
+def _context(d: dict) -> dict:
+    ctx = {}
+    if d.get("expected_checks"):
+        ctx["expected_checks"] = d["expected_checks"]
+    if d.get("out_of_scope"):
+        ctx["out_of_scope"] = d["out_of_scope"]
+    if d.get("in_scope"):
+        ctx["in_scope"] = d["in_scope"]
+    blockers = d.get("open_blockers")
+    if isinstance(blockers, list) and blockers:
+        ctx["open_blockers"] = {"count": len(blockers), "ids": blockers}
+    elif isinstance(blockers, dict) and blockers:
+        ctx["open_blockers"] = blockers
+    return ctx
+
+
 def cases() -> dict:
     out = {}
     for f in sorted((ROOT / "examples").glob("0*.json")):
         d = json.loads(f.read_text())
-        out[f"example:{f.stem}"] = (d["goal"], d["trace"], d["outcome"])
+        ctx = _context(d)
+        out[f"example:{f.stem}"] = (d["goal"], d["trace"], d["outcome"]) + ((ctx,) if ctx else ())
     for f in sorted((ROOT / "tests" / "fixtures").glob("pod_*.json")):
         d = json.loads(f.read_text())
-        ctx = {}
-        if d.get("expected_checks"):
-            ctx["expected_checks"] = d["expected_checks"]
-        if d.get("open_blockers"):
-            ctx["open_blockers"] = {"count": len(d["open_blockers"]), "ids": d["open_blockers"]}
+        ctx = _context(d)
         out[f"fixture:{f.stem}"] = (d["goal"], d["trace"], d["outcome"]) + ((ctx,) if ctx else ())
     import test_scoring as ts  # same traces as the behaviour tests
     out["scoring:progressing_shell"] = ("code change", ts.PROGRESSING_SHELL_TRACE, "success")

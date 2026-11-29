@@ -77,9 +77,10 @@ def test_verify_before_handoff_states_preferred_order():
 # --- need_id expiry teaches the agent, never rejects the score ------------------------------------
 def test_expired_need_id_falls_back_to_agent_id_with_a_teaching_note(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
-    a = server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="p053e")
+    a = server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                              expected_checks=["reviewed"], agent_id="p053e")
     b = server.evaluate_trace("data lookup", "action:search ok > observe ok > verify passed", "success",
-                              agent_id="p053e", previous_need_id="nd_0000000000")
+                              expected_checks=["reviewed"], agent_id="p053e", previous_need_id="nd_0000000000")
     assert isinstance(b["score"], int) and "error" not in b
     p = b["progress"]
     assert p["compared_via"].startswith("agent_id")
@@ -93,9 +94,10 @@ def test_expired_need_id_falls_back_to_agent_id_with_a_teaching_note(tmp_path, m
 
 def test_valid_need_id_has_no_expiry_note_or_requested_field(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
-    a = server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="p053v")
+    a = server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                              expected_checks=["reviewed"], agent_id="p053v")
     b = server.evaluate_trace("data lookup", "action:search ok > observe ok > verify passed", "success",
-                              agent_id="p053v", previous_need_id=a["need_id"])
+                              expected_checks=["reviewed"], agent_id="p053v", previous_need_id=a["need_id"])
     p = b["progress"]
     assert p["compared_via"] == "previous_need_id"
     assert "requested_previous_need_id" not in p
@@ -105,7 +107,7 @@ def test_valid_need_id_has_no_expiry_note_or_requested_field(tmp_path, monkeypat
 def test_expired_need_id_without_agent_memory_still_returns_a_score(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
     r = server.evaluate_trace("data lookup", "action:search ok > final", "success",
-                              agent_id="p053-new", previous_need_id="nd_aaaaaaaaaa")
+                              expected_checks=["reviewed"], agent_id="p053-new", previous_need_id="nd_aaaaaaaaaa")
     assert isinstance(r["score"], int)
     assert "not in memory" in r["progress"]["note"]
     assert r["progress"]["requested_previous_need_id"] == "nd_aaaaaaaaaa"
@@ -136,7 +138,7 @@ def test_locked_gap_zero_scores_hold():
 
 def test_versions_are_0_5_3():
     root = pathlib.Path(__file__).resolve().parent.parent
-    assert server.VERSION == "0.6.5" and server.SCORING_VERSION == "0.6.1"
+    assert server.VERSION == "0.7.0" and server.SCORING_VERSION == "0.6.1"
     assert json.loads((root / "server.json").read_text())["version"] == server.VERSION
     assert json.loads((root / "agent-card.json").read_text())["version"] == server.VERSION
     assert f'version = "{server.VERSION}"' in (root / "pyproject.toml").read_text()

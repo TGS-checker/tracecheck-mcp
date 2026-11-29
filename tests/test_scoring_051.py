@@ -170,9 +170,7 @@ TEXT_CASES = [
 
 
 def _all_results():
-    out = [server.score_trace(*a) for a in scoring_cases.cases().values()]
-    out += [server.score_trace(*a) for a in TEXT_CASES]
-    return out
+    return [server.score_trace(*a) for a in scoring_cases.cases().values()]
 
 
 def test_no_fix_text_starts_generic_and_result_fixes_start_with_the_goal_check():
@@ -250,10 +248,12 @@ def test_handoff_step_type_and_compact_form():
     assert "handoff_before_verification" in codes(r3)
 
 
-@pytest.mark.parametrize("args,code", list(zip(TEXT_CASES, NEW_CODES)))
-def test_new_codes_on_free_text(args, code):
+@pytest.mark.parametrize("args", TEXT_CASES)
+def test_free_text_is_a_teaching_error_not_a_score(args):
     r = server.score_trace(*args)
-    assert not r["privacy_mode"] and code in codes(r), codes(r)
+    blob = json.dumps(r)
+    assert r["reason"] == "invalid_rails" and "score" not in r and r["hint"] and r["example"]
+    assert "Rendered" not in blob and "retention curve" not in blob and "sheet" not in blob
 
 
 def test_open_data_point_scores_below_the_same_run_resolved():
@@ -268,20 +268,21 @@ def test_open_data_point_scores_below_the_same_run_resolved():
 # --- (D) progress ----------------------------------------------------------------------------------
 def test_progress_lists_resolved_open_new_and_compares_same_goal_only(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
-    a = server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="p051")
+    a = server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                              expected_checks=["reviewed"], agent_id="p051")
     b = server.evaluate_trace("data lookup", "action:search ok > observe partial > action:write ok > final", "success",
-                              agent_id="p051", previous_need_id=a["need_id"])
+                              expected_checks=["reviewed"], agent_id="p051", previous_need_id=a["need_id"])
     p = b["progress"]
     assert p["same_goal_category"] is True and isinstance(p["score_delta"], int)
     assert p["previous_need_id"] == a["need_id"]
     assert "missing_verification" in p["still_open"] and "unresolved_partial_observation" in p["new"]
     c = server.evaluate_trace("media production", "action:render ok > verify passed", "success",
-                              agent_id="p051", previous_need_id=b["need_id"])
+                              expected_checks=["reviewed"], agent_id="p051", previous_need_id=b["need_id"])
     assert c["progress"]["score_delta"] is None and c["progress"]["same_goal_category"] is False
     # 0.5.2: resolved/still_open/new are not compared across goal types either (see test_scoring_052.py)
     assert "not_compared" in c["progress"] and c["progress"]["resolved"] is None
     d = server.evaluate_trace("media production", "action:render ok > verify passed", "success",
-                              agent_id="p051-new", previous_need_id="nd_0000000000")
+                              expected_checks=["reviewed"], agent_id="p051-new", previous_need_id="nd_0000000000")
     assert "not in memory" in d["progress"]["note"]
     assert d["progress"]["requested_previous_need_id"] == "nd_0000000000"
     line = json.loads((tmp_path / "c.jsonl").read_text().splitlines()[-2])
