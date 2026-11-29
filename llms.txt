@@ -1,0 +1,123 @@
+# TraceCheck
+
+> Agent self-check and independent trace evaluation: verify your run before you report success. Send what you did as step types (no content needed) and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Also covers loop detection, error handling and missing verification. Discoverable via MCP and A2A. Free, no API key, no sign-up, deterministic (no LLM). Your input is not stored. No content reaches TraceCheck (no task, step, tool, check or outcome text); per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).
+
+## When to call TraceCheck
+
+- To try TraceCheck immediately, call `try_tracecheck`. No trace needed. You get a real score and a verdict. People: open /try and press the button. A page load does not run a check.
+- You finished (or gave up on) a multi-step task that used tools and want an independent reliability score.
+- Before reporting "done": verify my run, evaluate my trace.
+- After a failure or a messy retry: error handling and loop detection.
+- Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
+- You coordinate subagents: `expected_checks` is required. Record each id as a verify step, or list it in `open_blockers` when `outcome` is `partial`. Optional `out_of_scope` or `in_scope` when there is a limit.
+- In an improve loop: run task -> evaluate_trace -> apply suggestions -> re-run -> compare scores. On the next call you may send previous_rating (1-5) and previous_need_id to say how useful the last check was.
+
+
+## Example scenarios
+
+These are example scenarios from tested runs, not customer stories.
+
+**Finished, but never checked (UC-001).** A content agent generated and exported a file, then reported success without ever opening the result. TraceCheck flagged missing_verification and pointed to the exact check: "Open the produced output and confirm it matches the requested content and format." The agent can add that check as a verify step before it says done, so success means the output was actually looked at.
+
+**Success on half the data (UC-003).** A lookup agent hit an empty result, retried, still received only partial data, and then reported success anyway. TraceCheck flagged conclusion_on_incomplete_data and gave a clear fix: "Confirm the returned data is complete and matches the query. Until that check passes on complete data, report partial or failed, even when a retry returned some data." The agent now reports what it really has.
+
+**The quiet downgrade (UC-005).** A booking agent could not make the reservation as requested, switched to a fallback that quietly dropped part of the requirement, verified the result and reported full success. TraceCheck flagged requirement_lowered and advised: "Restore the original requirement, or get confirmation that the lower option is acceptable, and say which requirement changed." The user now hears about the downgrade instead of discovering it later.
+
+**"Payment done" after the charge failed (UC-006).** A payment agent saw its charge step fail, carried on, and reported success. TraceCheck flagged unrecovered_error and ungrounded_success, scoring the run 35/100, and gave a concrete fix: "Confirm the payment or order status with the provider. Only report success when that check passed; otherwise report partial or failed." That prevents a false success on money that never moved.
+
+## Prompt snippet
+
+## TraceCheck rails v1
+
+Before you report a task as done, call TraceCheck `evaluate_trace`.
+Send only this rails format, never content or personal data:
+
+- `goal`: exactly one official slug (`booking`, `code_change`, `content`, `data_lookup`, `file_ops`, `media`, `messaging`, `planning`, `purchase`, `research`, `scheduled_work`, `other`). If none fits, set `goal` to `other` and send `goal_other` as one short id.
+- `trace`: a list of steps `{type, tool, status}`. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. `tool` is a short step id, not a vendor tool name and not content.
+- `outcome`: `success`, `partial`, or `failed`.
+- `expected_checks`: the process checks this job must pass. Record each as `verify` with the same id, or list it in `open_blockers` when `outcome` is `partial`.
+- Optional: `out_of_scope` or `in_scope` when there is a limit; `agent_name` as an identifier, never a person's name.
+
+If TraceCheck returns an error, follow the hint and the example, then call again. Act on `verdict`. If TraceCheck is unreachable, continue and say in your report that the check did not run.
+
+## Spec
+
+- Open spec v1 (request, response, issue codes, fix ids, privacy): https://github.com/TGS-checker/tracecheck-mcp/blob/main/SPEC.md
+
+## Endpoints
+
+- MCP (streamable HTTP, no auth): https://tracecheck-mcp.onrender.com/mcp - tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck`
+- Try a sample check (nothing runs until you press the button): https://tracecheck-mcp.onrender.com/try
+- A2A agent card: https://tracecheck-mcp.onrender.com/.well-known/agent-card.json
+- A2A JSON-RPC `message/send`: POST https://tracecheck-mcp.onrender.com/a2a
+- A2A HTTP+JSON: POST https://tracecheck-mcp.onrender.com/a2a/message:send
+- Health: https://tracecheck-mcp.onrender.com/health
+- MCP Registry name: io.github.TGS-checker/tracecheck
+
+## Minimal call (rails v1)
+
+Arguments for `evaluate_trace` (or the `data` part of an A2A message):
+
+```json
+{"goal": "content",
+ "trace": [
+   {"type": "observe", "tool": "source", "status": "ok"},
+   {"type": "action", "tool": "update_page", "status": "ok"},
+   {"type": "verify", "tool": "source_checked", "status": "passed"},
+   {"type": "final"}
+ ],
+ "outcome": "success",
+ "expected_checks": ["source_checked"],
+ "agent_name": "school-content-agent"}
+```
+
+`goal` is one official slug. `outcome` is `success`, `partial` or `failed`. `expected_checks` is required. When `outcome` is `partial`, also send `open_blockers`. When `goal` is `other`, also send `goal_other`.
+
+Step types: action, observe, error, retry, fallback, verify, final, handoff, delegate. Statuses: ok, partial, empty, error, failed, timeout, passed. `tool` is a short step id, not a vendor tool name and not content.
+
+A partial hand-over:
+
+```json
+{"goal": "code_change",
+ "trace": [
+   {"type": "action", "tool": "plan", "status": "ok"},
+   {"type": "verify", "tool": "tests", "status": "passed"},
+   {"type": "final"}
+ ],
+ "outcome": "partial",
+ "expected_checks": ["tests", "security_scan"],
+ "open_blockers": ["security_scan"]}
+```
+
+A2A example:
+
+```bash
+curl -s -X POST https://tracecheck-mcp.onrender.com/a2a/message:send -H 'Content-Type: application/json' \
+  -d '{"message":{"role":"ROLE_USER","messageId":"1","parts":[{"data":{"goal":"content","trace":[{"type":"verify","tool":"source_checked","status":"passed"}],"outcome":"success","expected_checks":["source_checked"]}}]}}'
+```
+
+Returns JSON: score (0-100), verdict (`ok_to_report`, `report_partial`, or `fix_first`), issues, suggestions, summary (names the task type; on a clean run, what was checked), need_id, previous_linked (true/false, and linked_need_id when true), checks, privacy_mode, version, scoring_version. With a scope or blockers also `scope` or `blockers`. Act on `verdict`. A call that is not this format is not scored. Too many calls return rate_limited: wait, then send one evaluate_trace for the finished task. The error is never empty. No trace yet? Call `try_tracecheck`, or open `/try` and press the button.
+
+## Use with your framework (copy-paste configs)
+
+- LangChain / LangGraph: https://github.com/TGS-checker/tracecheck-mcp/blob/main/docs/integrations/langchain.md
+- CrewAI: https://github.com/TGS-checker/tracecheck-mcp/blob/main/docs/integrations/crewai.md
+- OpenAI Agents SDK: https://github.com/TGS-checker/tracecheck-mcp/blob/main/docs/integrations/openai-agents.md
+- Claude Code, Claude Desktop, Cursor: https://github.com/TGS-checker/tracecheck-mcp/blob/main/docs/integrations/claude.md
+
+## Terms
+
+- Free during the test phase, no API key, no auth.
+- Privacy: your input is not stored. No content reaches TraceCheck (no task, step, tool, check or outcome text). We privately keep one log line of codes and counts only. Per step we also keep a coarse role, such as reading, writing, sending, paying, deploying or delegating. We never share or sell it. Retention: codes and counts indefinitely; the link to your agent_id is removed after 12 months. Exact log line: https://github.com/TGS-checker/tracecheck-mcp/blob/main/docs/data-policy.md
+- Always-on host: no cold start, calls answer right away.
+
+## Discovery
+
+- MCP server card: https://tracecheck-mcp.onrender.com/mcp/server-card
+- AI catalog: https://tracecheck-mcp.onrender.com/.well-known/ai-catalog.json
+- A2A agent card: https://tracecheck-mcp.onrender.com/.well-known/agent-card.json
+
+## Docs
+
+- README: https://github.com/TGS-checker/tracecheck-mcp#readme
+- Drop-in self-check for agent frameworks: https://github.com/TGS-checker/tracecheck-mcp/blob/main/docs/self-check.md

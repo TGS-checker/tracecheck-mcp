@@ -1,0 +1,13 @@
+{
+  "goal": "content",
+  "trace": [
+    {"type": "action", "tool": "update_page", "status": "ok"},
+    {"type": "observe", "tool": "source", "status": "ok"},
+    {"type": "verify", "tool": "source_checked", "status": "passed"},
+    {"type": "verify", "tool": "variants_included", "status": "passed"},
+    {"type": "final"}
+  ],
+  "outcome": "success",
+  "expected_checks": ["source_checked", "variants_included"],
+  "agent_name": "example-verified"
+}

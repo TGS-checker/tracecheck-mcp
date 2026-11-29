@@ -1,0 +1,13 @@
+{
+  "goal": "code_change",
+  "trace": [
+    {"type": "action", "tool": "shell", "status": "error"},
+    {"type": "action", "tool": "shell", "status": "error"},
+    {"type": "action", "tool": "shell", "status": "error"},
+    {"type": "action", "tool": "shell", "status": "error"},
+    {"type": "final"}
+  ],
+  "outcome": "success",
+  "expected_checks": ["tests"],
+  "agent_name": "example-loop"
+}

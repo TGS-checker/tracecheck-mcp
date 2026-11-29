@@ -1,0 +1,10 @@
+{
+  "goal": "purchase",
+  "trace": [
+    {"type": "action", "tool": "charge", "status": "error"},
+    {"type": "final"}
+  ],
+  "outcome": "success",
+  "expected_checks": ["payment_checked"],
+  "agent_name": "example-ignored-error"
+}

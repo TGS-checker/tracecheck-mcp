@@ -1,0 +1,14 @@
+{
+  "goal": "data_lookup",
+  "trace": [
+    {"type": "action", "tool": "search", "status": "ok"},
+    {"type": "action", "tool": "fetch_details", "status": "error"},
+    {"type": "retry", "tool": "fetch_details", "status": "ok"},
+    {"type": "observe", "tool": "fetch_details", "status": "ok"},
+    {"type": "verify", "tool": "source_checked", "status": "passed"},
+    {"type": "final"}
+  ],
+  "outcome": "success",
+  "expected_checks": ["source_checked"],
+  "agent_name": "example-retry"
+}

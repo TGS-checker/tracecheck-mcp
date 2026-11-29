@@ -1,0 +1,11 @@
+.venv
+__pycache__
+calls.jsonl
+original
+dist
+# Render copies Secret Files into the build context root; never bake private scoring knowledge or keys into the image.
+scoring.json
+scoring-config*.json
+scoring-golden*.json
+scoring_deploy_key
+*_deploy_key

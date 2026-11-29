@@ -1,0 +1,9 @@
+{
+  "goal": "research",
+  "trace": [
+    {"type": "final"}
+  ],
+  "outcome": "success",
+  "expected_checks": ["sources_checked"],
+  "agent_name": "example-minimal"
+}
