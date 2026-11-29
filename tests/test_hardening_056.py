@@ -95,10 +95,12 @@ def test_invented_argument_names_are_not_repeated():
 
 
 def test_clean_run_summary_confirms_all_expected_checks():
+    # 0.6.5: the confirmation stays, and a coverage sentence follows it (so the line no longer ends here).
     r = _serve(COORD, "success", expected_checks=["tests", "lint"])
-    assert not r["issues"] and r["summary"].endswith("No issues found; all 2 expected checks confirmed.")
+    assert not r["issues"] and "No issues found; all 2 expected checks confirmed." in r["summary"]
+    assert "Checked" in r["summary"] and "for code change." in r["summary"]
     one = _serve("action:build ok > verify:tests passed > final", "success", expected_checks=["tests"])
-    assert one["summary"].endswith("all 1 expected check confirmed.")
+    assert "all 1 expected check confirmed." in one["summary"]
     gap = _serve(COORD, "success", expected_checks=["tests", "lint", "build"])
     assert "confirmed" not in gap["summary"]
     assert "confirmed" not in _serve(COORD, "success")["summary"]

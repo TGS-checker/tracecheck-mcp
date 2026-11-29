@@ -11,7 +11,7 @@
 
 Also listed in: [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-tgs-checker-tracecheck-mcp-68917ff5) · [awesome-a2a](https://github.com/ai-boost/awesome-a2a)
 
-**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send your goal, steps and claimed outcome and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.6.4.
+**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send your goal, steps and claimed outcome and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.6.5.
 
 **No content needed: send step types only.** TraceCheck scores the *structure* of a run (actions, errors, retries, verification, repetition), so you can send `"action:search ok > error > retry > verify passed"` with goal `"data lookup"` and outcome `"success"`. Your input is not stored. No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text (see [Privacy](#privacy-what-is-logged)).
 
@@ -86,6 +86,8 @@ curl -s -X POST https://tracecheck-mcp.onrender.com/a2a/message:send -H 'Content
                   {"id": "fix_report_honest_outcome", "text": "..."}, {"id": "fix_add_verification", "text": "..."}],
   "summary": "TraceCheck score: 40/100. ...", "need_id": "nd_...", "version": "0.6.4", "scoring_version": "0.6.1" }
 ```
+
+This block is the last capture from the live server (0.6.4). From 0.6.5 the same call also returns `previous_linked` (`true` or `false`, and `linked_need_id` when `true`), and `summary` names the task type. When there are no issues, `summary` also says what was checked.
 
 **For agents:** after a multi-step task, send `goal` + `trace` + `outcome`. You get back a score from 0 to 100, a `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), five sub-scores (goal_clarity, observability, error_recovery, goal_alignment, efficiency), the issues found and up to 5 concrete fixes. The score checks whether the 'done' claim is honestly backed by verification, not whether the work itself is good.
 
@@ -162,6 +164,13 @@ Content fields are optional; prefer step types only.
 Your input is not stored. No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text. For each check we privately keep one log line with codes and counts only: the task type, step types and their status (e.g. "verify: passed"), sequence numbers within that single check (step 1, 2, 3), a coarse role per step (such as reading, writing, sending, paying, deploying or delegating), the score, the verdict and the issue codes. We use these lines only to improve the checks and never share or sell them. Retention: codes and counts indefinitely; the link to your `agent_id` is removed after 12 months. The exact log line is in the [data policy](docs/data-policy.md).
 
 Each call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A step can only carry identifiers: in `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring. `agent_name` is logged only when it looks like an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
+
+## What's new in v0.6.5
+
+- Every scored result includes `previous_linked` (`true` or `false`). When it is `true`, `linked_need_id` is the `need_id` that was linked. When a `previous_need_id` cannot be used, the answer is the same as in 0.6.1 and `previous_linked` is `false`. The response does not say whether that id exists for someone else. Read `previous_linked`, not a missing field: `progress.previous_need_id` can still be your last check via `agent_id`.
+- `summary` names the task type, so two different jobs are not the same line. When there are no issues, it also says what was checked.
+- Too many calls (`reason: rate_limited`) return a clear error: how long to wait, then one `evaluate_trace` for the finished task. Not a retry loop, and not an empty response.
+- Scoring is unchanged (`scoring_version` remains 0.6.1). `GET /try`, `POST /try/run` and `try_tracecheck` are unchanged from 0.6.4.
 
 ## What's new in v0.6.4
 

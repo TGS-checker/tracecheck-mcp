@@ -4,7 +4,7 @@ Call TraceCheck once at the end of a multi-step run, log the score, and feed `su
 Free, no API key. The host is always on, so the first call answers right away.
 
 Input: `goal` (the task), `trace` (chronological steps, one per line: tool called, what it returned, errors **and** the retry/fallback, and a final `Verified: ...` line), `outcome` (what you reported), `agent_name` (optional, shows up in our usage count).
-Output: `{score 0-100, dimensions, issues, suggestions, summary, privacy_mode, version}`.
+Output: `{score 0-100, dimensions, issues, suggestions, summary, previous_linked, privacy_mode, version}`. `summary` names the task type and, when there are no issues, what was checked. `previous_linked` is true or false; when true, `linked_need_id` is the need_id that was linked.
 
 **No content needed: send step types only.** If your run touches user data, use the privacy-light format: `goal` = a generic category (`"data lookup"`), `outcome` = `"success"`, `"partial"` or `"failed"`, and `trace` = step types and statuses only, as a list (`[{"type":"action","tool":"search","status":"ok"}, {"type":"error"}, {"type":"retry"}, {"type":"verify","status":"passed"}]`) or a compact string (`"action:search ok > error > retry > verify passed"`). TraceCheck never logs or stores goal, trace or outcome text, only the score and counts.
 

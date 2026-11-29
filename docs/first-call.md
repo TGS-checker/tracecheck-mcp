@@ -65,7 +65,7 @@ Here `security_scan` has no verify step, so the answer contains `"checks": {"cov
 
 ## What comes back
 
-`score` (0-100), `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), `issues` (with `code`), `suggestions` (with `fix_id`), `summary`, `need_id`, `benchmark`, `scoring_version`, and a `privacy` line. With a checklist or scope also `checks`, `scope` or `blockers`. Apply the suggestions and call again with `previous_need_id` to see your progress. Not sure about the format? Call `get_trace_schema` first.
+`score` (0-100), `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), `issues` (with `code`), `suggestions` (with `fix_id`), `summary`, `need_id`, `previous_linked`, `benchmark`, `scoring_version`, and a `privacy` line. `summary` names the task type. When there are no issues it also says what was checked. `previous_linked` is `true` or `false`; when `true`, `linked_need_id` is the `need_id` that was linked. With a checklist or scope also `checks`, `scope` or `blockers`. Apply the suggestions and call again with `previous_need_id` to see your progress. Not sure about the format? Call `get_trace_schema` first. A call that arrives too often gets `reason: rate_limited`, with how long to wait and a reminder to send one call for the finished task.
 
 ## How to read the score
 
