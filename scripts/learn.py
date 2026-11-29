@@ -60,7 +60,7 @@ def _agent_from_legacy(d: dict) -> str:
 _LEGACY_KIND = {"tracecheck-smoketest": "own_test", "selfcheck-doc-test": "own_test", "readme-demo": "own_test",
                 "pod-geldverdiener": "reviewer", "grok-bot": "own_test", "grid-station-review": "checker",
                 "sealkeeperbot": "checker", "tracecheck-live-check": "own_test", "tracecheck-smoke": "own_test",
-                "tracecheck-selftest": "own_test", "pod-fixture": "own_test", "pod-dogfood": "internal_prod"}
+                "tracecheck-selftest": "own_test", "pod-fixture": "own_test", "pod-dogfood": "internal_prod", "tracecheck-dogfood": "internal_prod"}
 
 
 def _kind(d: dict) -> str:

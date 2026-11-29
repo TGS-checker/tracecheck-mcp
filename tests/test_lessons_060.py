@@ -116,3 +116,11 @@ def test_pod_dogfood_is_internal_prod_and_kept_apart():
     assert server.agent_kind("pod-fixture-geldverdiener", None) == "own_test"
     assert server.agent_kind("pod-geldverdiener", None) == "reviewer"
     assert server.agent_kind("tracecheck-selftest", None) == "own_test"
+
+
+def test_own_dogfood_name_is_internal_prod_not_a_test_or_external():
+    assert server.agent_kind("tracecheck-dogfood-self", None) == "internal_prod"
+    assert server.agent_kind("tracecheck-dogfood-weekly", None) == "internal_prod"
+    assert server.agent_kind("pod-dogfood-geldverdiener", None) == "internal_prod"
+    assert server.agent_kind("tracecheck-selftest-golden", None) == "own_test"
+    assert server.agent_kind("some-other-agent", None) == "agent"

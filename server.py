@@ -71,7 +71,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
@@ -2048,7 +2048,7 @@ def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, priva
 _LOG_CLIENT_FIELDS = ("client_name", "client_version", "transport", "user_agent", "ip_hash")
 EVENT_SCHEMA_VERSION = 2
 _OWN_TEST_MARKERS = ("tracecheck-selftest", "tracecheck-smoke", "pod-fixture")
-_INTERNAL_PROD_MARKERS = ("pod-dogfood",)  # 0.6.0: our own agent doing real work (not a test, not a review batch)
+_INTERNAL_PROD_MARKERS = ("pod-dogfood", "tracecheck-dogfood")  # own agents doing real work (not a test, not a review batch)
 _REVIEWER_MARKERS = ("pod-geldverdiener",)
 _CHECKER_MARKERS = ("grid-station-review", "sealkeeper")
 _CRAWLER_MARKERS = ("bot", "crawler", "spider", "scanner", "glama", "m8ven")
