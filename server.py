@@ -3,6 +3,12 @@ TraceCheck MCP Server
 A minimal agent-first service for independent evaluation of agent execution traces.
 Helps agents improve their own processes by providing objective feedback.
 
+v0.6.5: response contract for calling agents (scoring unchanged, SCORING_VERSION stays 0.6.1).
+Every scored result has previous_linked true/false, and linked_need_id when the sent previous_need_id
+was linked. An unusable id (unknown, expired, or another agent's) keeps the one 0.6.1 learning message.
+summary names the task type, and on a run with no issues says what was checked.
+rate_limited returns a teaching error with a wait and the next call; the body is never empty.
+GET /try, POST /try/run and try_tracecheck are unchanged from 0.6.4.
 v0.6.4: one-click sample check. GET /try for people (the page does not score until the button is pressed),
 MCP tool try_tracecheck for agents (no arguments). Same ready-made rails v1 run. Scoring unchanged
 (SCORING_VERSION stays 0.6.1). evaluate_trace and the free-text path are unchanged.
@@ -75,8 +81,8 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.6.4"
-SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool
+VERSION = "0.6.5"
+SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool. 0.6.2 through 0.6.5 do not change scores.
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
@@ -296,7 +302,7 @@ Optional: previous_rating (1-5) and previous_need_id - how useful was your last 
 
 WHEN TO CALL: after you finish or give up on a multi-step tool task, before reporting "done", or after a failure you want to learn from. Free, no API key. Call get_trace_schema first if you are unsure of the format. No trace yet? Call try_tracecheck with no arguments. You get a real score and a verdict from a ready-made sample, then a next step for your own rails trace.
 
-RETURNS: score, verdict, issues (with code), suggestions (with fix_id), summary, need_id, task_type, goal_hint?, benchmark, progress?, checks?, scope?, blockers?, scoring_version. Apply the fixes and evaluate again. Your input is not stored. No content reaches TraceCheck: no task, step, tool, check or outcome text. Per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy.
+RETURNS: score, verdict, issues (with code), suggestions (with fix_id), summary (names the task type; when there are no issues, also what was checked), need_id, previous_linked (true or false; linked_need_id when true), task_type, goal_hint?, benchmark, progress?, checks?, scope?, blockers?, scoring_version. Apply the fixes and evaluate again. Your input is not stored. No content reaches TraceCheck: no task, step, tool, check or outcome text. Per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy.
 """
 
 _PRIVACY_LIGHT_EXAMPLE = {
@@ -383,9 +389,11 @@ TRACE_SCHEMA = {
         "dimensions": "goal_clarity, observability, error_recovery, goal_alignment, efficiency (each 0-100; a dimension that does not apply is null and listed in not_applicable with the reason)",
         "issues": "list of {code, text}",
         "suggestions": "list of {id (fix_id), text}",
-        "summary": "one line",
+        "summary": "one line naming the task type, the score and the issue codes, or 'No issues found'. When there are no issues, a second sentence says what was checked (steps, verification, errors, outcome, and expected checks when every one passed).",
         "verdict": "ok_to_report | report_partial | fix_first: how to read the score (ok_to_report: the success claim is honestly backed; report_partial: report partial, not success; fix_first: do not report done). See the score guide.",
         "need_id": "short id for this check; send it back as previous_need_id",
+        "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result, so a missing field is not a link state.",
+        "linked_need_id": "only when previous_linked is true: the need_id that was linked. Omitted when not linked. Any unusable id gets the same learning message; the response does not say whether that id exists for another agent.",
         "checks": "only with expected_checks: {expected, passed, coverage 'n/m', missing, failed, unconfirmed, reported_open, not_expected}. A missing check you also list in open_blockers counts as reported_open (honest hand-over), not as missing",
         "scope": "only with out_of_scope or in_scope: {exceeded: [tool ids]}",
         "blockers": "only with open_blockers: {open, ids?}",
@@ -713,17 +721,22 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
     else:
         result["benchmark"] = {"goal_category": category, "n": 0, "note": "not enough comparable runs yet"}
     # Progress: only from this server's short-lived memory, keyed by need_id or agent_id (no stored profiles).
-    prev, lost = None, False
-    if optional.get("previous_need_id"):
-        prev = _NEED_MEMORY.get(optional["previous_need_id"])
-        if prev is not None and prev.get("agent_id") != agent_id:
-            prev = None  # 0.6.1 (L-009): an id of another agent gets the same answer as an unknown id
-        lost = prev is None
+    # 0.6.5: previous_linked is always set, so a missing field cannot be read as linked or not linked.
+    # 0.6.1 (L-009): an id of another agent gets the same answer as an unknown or expired id.
+    requested = optional.get("previous_need_id")
+    prev, lost, linked_id = None, False, None
+    if requested:
+        stored = _NEED_MEMORY.get(requested)
+        if stored is not None and stored.get("agent_id") == agent_id:
+            prev = stored
+            linked_id = stored.get("need_id") or requested
+        else:
+            lost = True
     if prev is None:
         prev = _AGENT_LAST.get(agent_id)
     if prev and prev.get("agent_id") == agent_id:
         same = prev.get("category") == category
-        via = "previous_need_id" if optional.get("previous_need_id") and not lost else "agent_id (your last check)"
+        via = "previous_need_id" if linked_id else "agent_id (your last check)"
         progress = {
             "previous_need_id": prev.get("need_id"),
             "previous_score": prev["score"],
@@ -761,6 +774,9 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
     if hint:
         result["goal_hint"] = hint
     result["need_id"] = need_id
+    result["previous_linked"] = linked_id is not None
+    if linked_id is not None:
+        result["linked_need_id"] = linked_id
     result["agent_id"] = agent_id
     result["rating_request"] = ("Optional: on your next evaluate_trace call add previous_rating (1-5) and "
                                 f"previous_need_id='{need_id}'. " +
@@ -803,6 +819,72 @@ def check_limits(goal, trace, outcome) -> dict | None:
                             reason="input_too_large", limits={k: v for k, v in LIMITS.items() if k != "max_body_bytes"})
 
 
+_RATE_LIMIT_FALLBACK = ("Too many calls. Wait, then send one evaluate_trace for the finished task. "
+                         "Do not retry in a loop and do not send an empty call.")
+
+
+def rate_limit_error(*, scope: str, wait: int, base: str | None = None) -> dict:
+    """Teaching error for a repeated-call limit. error, hint and what_to_do are never empty."""
+    wait = max(1, int(wait))
+    if scope == "agent":
+        error = (
+            f"Too many evaluate_trace calls from this agent (limit {RATE_LIMIT_PER_MIN} per minute). "
+            f"Wait {wait} seconds, then send one evaluate_trace for the finished task. "
+            "Do not retry in a loop and do not send an empty call."
+        )
+        what = (
+            "After the wait, send goal, trace and outcome once, as step types only. "
+            "Read the score, verdict and summary, apply the suggestions, and only then call again. "
+            "If an earlier response included a need_id, send that need_id as previous_need_id."
+        )
+    else:
+        error = (
+            "TraceCheck is busy because too many calls arrived at once. "
+            f"Wait {wait} seconds, then send one evaluate_trace for the finished task. "
+            "Do not retry immediately and do not send an empty follow-up."
+        )
+        what = (
+            "After the wait, send one call: POST /mcp tools/call evaluate_trace, or POST /a2a message/send. "
+            "Step types only. One call per finished task."
+        )
+    if not error.strip() or not what.strip():
+        error = what = _RATE_LIMIT_FALLBACK
+    body = actionable_error(error, hint=what, base=base, reason="rate_limited",
+                            retry_after_seconds=wait, what_to_do=what)
+    if not (body.get("error") or "").strip() or not (body.get("what_to_do") or "").strip() or not (body.get("hint") or "").strip():
+        body["error"] = body["hint"] = body["what_to_do"] = _RATE_LIMIT_FALLBACK
+    return body
+
+
+def _rate_limit_transport_body(path: str, payload: dict) -> dict:
+    """Wrap a rate-limit error so MCP and A2A callers always see a non-empty message."""
+    message = (payload.get("error") or "").strip() or _RATE_LIMIT_FALLBACK
+    if path == "/mcp" or (path.startswith("/mcp/") and path != "/mcp/server-card"):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": message, "data": payload}}
+    if path in ("/a2a", "/v1/message:send") or path.startswith("/a2a/") or path.startswith("/.well-known/agent"):
+        return {"message": {
+            "messageId": str(uuid.uuid4()),
+            "role": "ROLE_AGENT",
+            "parts": [
+                {"text": message, "mediaType": "text/plain"},
+                {"data": payload, "mediaType": "application/json"},
+            ],
+        }}
+    return payload
+
+
+def _caller_text(result: dict) -> str:
+    """Text part for a caller that does not read the data part. Never empty."""
+    if not result.get("error"):
+        summary = (result.get("summary") or "").strip()
+        if summary:
+            return summary
+    error = (result.get("error") or "").strip()
+    if error:
+        return error
+    return _RATE_LIMIT_FALLBACK
+
+
 def rate_limited(key: str, now: float | None = None) -> int:
     """Sliding one-minute window per agent key, in memory only. Returns seconds to wait (0 = ok)."""
     import time
@@ -836,10 +918,7 @@ def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=Non
     aid, aid_src = derive_agent_id(optional.get("agent_id"), str(agent_name or "unknown")[:80], client)
     wait = rate_limited(aid)
     if wait:
-        return actionable_error(f"Too many calls from this agent. Try again in {wait} seconds.",
-                                hint=f"Limit: {RATE_LIMIT_PER_MIN} evaluate calls per minute per agent. "
-                                     "Batch your checks: one call per finished task is enough.",
-                                reason="rate_limited", retry_after_seconds=wait)
+        return rate_limit_error(scope="agent", wait=wait)
     prev_known = aid in _AGENT_LAST
     prev_mem = _NEED_MEMORY.get(optional.get("previous_need_id") or "") or {}
     result = enrich_result(result, goal=goal, agent_id=aid, optional=optional, notes=notes)
@@ -1878,12 +1957,14 @@ def score_steps(goal: str, steps: list, outcome: str, context: dict | None = Non
         align -= ctx_penalty
     dimensions["goal_alignment"] = max(0, min(100, align))
     result = _finish(dimensions, issues, suggestions, caps, privacy_mode=True, category=fix_category,
-                     not_applicable=not_applicable, outcome_kind=outcome_kind, names=names)
+                     not_applicable=not_applicable, outcome_kind=outcome_kind, names=names,
+                     covered=_step_coverage_sentence(steps, outcome_kind))
     result.update(block)
     checks = block.get("checks")
-    if checks and not issues and checks["passed"] == checks["expected"] and result["summary"].endswith("No issues found."):
+    if checks and not issues and checks["passed"] == checks["expected"] and "No issues found." in result["summary"]:
         n = checks["expected"]
-        result["summary"] = result["summary"][:-1] + f"; all {n} expected check{'s' if n != 1 else ''} confirmed."
+        phrase = f"all {n} expected check{'s' if n != 1 else ''} confirmed"
+        result["summary"] = result["summary"].replace("No issues found.", f"No issues found; {phrase}.", 1)
     return result
 
 
@@ -2019,7 +2100,9 @@ def score_text_trace(goal: str, trace: str, outcome: str) -> dict:
     if not outcome or len(outcome.strip()) < _TX["outcome_min_len"]:
         align_score -= _TX["outcome_vague_penalty"]
         _flag(issues, suggestions, "outcome_vague")
-    category = goal_category(goal_l)
+    taxonomy = goal_taxonomy(goal_l)
+    category = taxonomy["category"]
+    public_type = "other" if taxonomy["confidence"] == "low" else category
     what = WHAT_TO_VERIFY.get(category, WHAT_TO_VERIFY["other"])
     if any(w in trace_l for w in _VERIFY_WORDS):
         align_score += _TX["align_verify_bonus"]
@@ -2032,7 +2115,8 @@ def score_text_trace(goal: str, trace: str, outcome: str) -> dict:
     dimensions["goal_alignment"] = max(0, min(100, align_score))
 
     return _finish(dimensions, issues, suggestions, caps, privacy_mode=False, category=category,
-                   not_applicable=not_applicable, outcome_kind=kind)
+                   summary_category=public_type, not_applicable=not_applicable, outcome_kind=kind,
+                   covered=_text_coverage_sentence(trace, kind))
 
 
 def _text_order_and_open_ends(lines: list, outcome_kind: str) -> list:
@@ -2124,9 +2208,46 @@ def verdict_for(score: int, issues: list, outcome_kind: str) -> str:
     return "ok_to_report"
 
 
+def _step_coverage_sentence(steps: list, outcome_kind: str) -> str:
+    """What a clean run contained, restated from the step types the caller sent."""
+    bits = []
+    if any(s["type"] == "verify" and (s.get("status") in _PASS_STATUSES or s.get("status") is None) for s in steps):
+        bits.append("verification passed")
+    elif any(s["type"] == "verify" for s in steps):
+        bits.append("a verification step")
+    if any(s["type"] == "observe" for s in steps):
+        bits.append("observations recorded")
+    if any(_is_error_step(s) for s in steps):
+        extras = []
+        if any(s["type"] == "retry" for s in steps):
+            extras.append("a retry")
+        if any(s["type"] == "fallback" for s in steps):
+            extras.append("a fallback")
+        bits.append("an error step" + ((" and " + " and ".join(extras)) if extras else ""))
+    else:
+        bits.append("no errors in the trace")
+    if any(s["type"] == "delegate" for s in steps):
+        bits.append("a delegate step")
+    if any(s["type"] == "handoff" for s in steps):
+        bits.append("a handoff")
+    kind = outcome_kind if outcome_kind in ("success", "partial", "failed") else "reported"
+    bits.append(f"outcome {kind}")
+    n = len(steps)
+    return f"Checked {n} {'step' if n == 1 else 'steps'}: " + ", ".join(bits) + "."
+
+
+def _text_coverage_sentence(trace: str, outcome_kind: str) -> str:
+    """What a clean free-text run contained: line count and the claimed outcome. No detection rules."""
+    n = len([ln for ln in (trace or "").splitlines() if ln.strip()])
+    if n == 0 and (trace or "").strip():
+        n = 1
+    kind = outcome_kind if outcome_kind in ("success", "partial", "failed") else "reported"
+    return f"Checked a free-text trace of {n} {'line' if n == 1 else 'lines'}, outcome {kind}."
+
+
 def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, privacy_mode: bool,
             category: str = "other", not_applicable: list | None = None, outcome_kind: str = "other",
-            names: dict | None = None) -> dict:
+            names: dict | None = None, summary_category: str | None = None, covered: str | None = None) -> dict:
     # 6. Overall score (weighted over the applicable dimensions), then critical-flaw caps
     not_applicable = not_applicable or []
     weights = {k: v for k, v in _W.items() if k not in not_applicable}
@@ -2144,14 +2265,18 @@ def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, priva
                        for f in suggestions[:5]]
     na_reasons = {k: NOT_APPLICABLE_REASONS[k] for k in not_applicable if k in NOT_APPLICABLE_REASONS}
     shown = {k: (None if k in na_reasons else v) for k, v in dimensions.items()}  # not applicable: null, never a fake 100
+    label = _type_label((summary_category or category) or "other")
     summary = (
-        f"TraceCheck score: {score}/100. "
+        f"TraceCheck score: {score}/100 for {label}. "
         f"Dimensions: observability {dimensions['observability']}, "
         f"error recovery {'n/a (not counted)' if 'error_recovery' in na_reasons else dimensions['error_recovery']}, "
         f"goal alignment {dimensions['goal_alignment']}, "
         f"efficiency {dimensions['efficiency']}. "
         + (f"{len(issues)} issue(s): {', '.join(i['code'] for i in issues)}." if issues else "No issues found.")
     )
+    # 0.6.5: a clean run says what was checked, so the caller has something to trust besides "no issues".
+    if not issues and covered:
+        summary += " " + covered
     # 0.6.1 (L-010): say why error recovery is not at its top when the run had errors but they were recovered.
     if ("error_recovery" not in na_reasons and (dimensions["error_recovery"] or 0) < 100
             and not any(i["code"] in ("unrecovered_error", "requirement_lowered", "repeated_retry_without_change")
@@ -2703,6 +2828,20 @@ def _argument_type_error(names: list) -> dict:
 
 
 
+def _rate_limit_tool_message(message: str) -> str | None:
+    """The SDK prefixes a tool error. Callers that json.loads the text need the teaching body alone."""
+    start = message.find("{")
+    if start < 0:
+        return None
+    try:
+        payload = json.loads(message[start:])
+    except ValueError:
+        return None
+    if isinstance(payload, dict) and payload.get("reason") == "rate_limited" and (payload.get("error") or "").strip():
+        return json.dumps(payload)
+    return None
+
+
 def _install_unknown_tool_hint() -> None:
     """Turn an unknown tools/call into a short hint listing valid tools (and a did-you-mean)."""
     original = mcp.call_tool
@@ -2711,6 +2850,9 @@ def _install_unknown_tool_hint() -> None:
         try:
             return await original(name, arguments, context)
         except ToolError as exc:
+            clean = _rate_limit_tool_message(str(exc))
+            if clean:
+                raise ToolError(clean) from None
             if _is_argument_validation_error(str(exc)):
                 bad = _invalid_argument_names(str(exc), name)
                 log_miss("invalid_argument_type", tool=str(name)[:40])
@@ -3152,7 +3294,7 @@ async def _a2a_http_from_parsed(request: Request, raw: bytes, body):
                                   client={**_client_from_request(request), "transport": "a2a"})
         parts = [
             {"data": result, "mediaType": "application/json"},
-            {"text": result.get("summary") or result.get("error", ""), "mediaType": "text/plain"},
+            {"text": _caller_text(result), "mediaType": "text/plain"},
         ]
         return JSONResponse(_a2a_http_message(message, parts), media_type="application/a2a+json")
     return JSONResponse(_a2a_http_message(message, _a2a_help_parts()), media_type="application/a2a+json")
@@ -3191,7 +3333,7 @@ async def _a2a_jsonrpc_from_body(request: Request, body):
                                   previous_need_id=completed.get("previous_need_id"),
                                   **_context_args(completed),
                                   client={**_client_from_request(request), "transport": "a2a-jsonrpc"})
-        parts = [{"kind": "data", "data": result}, {"kind": "text", "text": result.get("summary") or result.get("error", "")}]
+        parts = [{"kind": "data", "data": result}, {"kind": "text", "text": _caller_text(result)}]
     else:
         parts = [{"kind": "text", "text": p["text"]} if "text" in p else {"kind": "data", "data": p["data"]}
                  for p in _a2a_help_parts()]
@@ -3856,8 +3998,12 @@ class BodyLimitAndGlobalRate:
         now = time.monotonic()
         self.window = [t for t in self.window if now - t < 60]
         reason = None
+        payload = None
         if len(self.window) >= GLOBAL_LIMIT_PER_MIN:
-            status, reason, msg = 429, "rate_limited", "Service is busy. Try again in a minute."
+            status, reason = 429, "rate_limited"
+            oldest = self.window[0] if self.window else now - 60
+            wait = max(1, int(60 - (now - oldest)) + 1)
+            payload = rate_limit_error(scope="service", wait=wait, base=_scope_base(scope))
         else:
             self.window.append(now)
             headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in (scope.get("headers") or [])}
@@ -3868,13 +4014,17 @@ class BodyLimitAndGlobalRate:
             if length > LIMITS["max_body_bytes"]:
                 status, reason = 413, "body_too_large"
                 msg = f"Request body is {length} bytes (max {LIMITS['max_body_bytes']})."
+                payload = actionable_error(msg, hint="Send step types only (no content), one short step per tool call.",
+                                            base=_scope_base(scope), reason=reason)
         if reason:
-            body = actionable_error(msg, hint="Send step types only (no content), one short step per tool call.",
-                                    base=_scope_base(scope), reason=reason)
+            body = _rate_limit_transport_body(scope.get("path") or "", payload) if reason == "rate_limited" else payload
             raw = json.dumps(body).encode()
+            if not raw or not (payload.get("error") or "").strip():
+                raw = json.dumps({"error": _RATE_LIMIT_FALLBACK, "reason": reason or "rate_limited",
+                                  "what_to_do": _RATE_LIMIT_FALLBACK, "hint": _RATE_LIMIT_FALLBACK}).encode()
             hdrs = [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode())]
             if status == 429:
-                hdrs.append((b"retry-after", b"60"))
+                hdrs.append((b"retry-after", str((payload or {}).get("retry_after_seconds") or 60).encode()))
             await send({"type": "http.response.start", "status": status, "headers": hdrs})
             await send({"type": "http.response.body", "body": raw})
             return

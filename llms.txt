@@ -78,7 +78,7 @@ curl -s -X POST https://tracecheck-mcp.onrender.com/a2a/message:send -H 'Content
   -d '{"message":{"role":"ROLE_USER","messageId":"1","parts":[{"data":{"goal":"data lookup","trace":"action:search ok > verify passed","outcome":"success"}}]}}'
 ```
 
-Returns JSON: score (0-100), dimensions (goal_clarity, observability, error_recovery, goal_alignment, efficiency), issues, suggestions, summary, privacy_mode, version, scoring_version; with a checklist or scope also checks (coverage n/m, missing, failed, unconfirmed), scope and blockers.
+Returns JSON: score (0-100), dimensions (goal_clarity, observability, error_recovery, goal_alignment, efficiency), issues, suggestions, summary (names the task type; on a clean run, what was checked), previous_linked (true/false, and linked_need_id when true), privacy_mode, version, scoring_version; with a checklist or scope also checks (coverage n/m, missing, failed, unconfirmed), scope and blockers. Too many calls return rate_limited: wait, then send one evaluate_trace for the finished task. The error is never empty.
 
 Content fields are optional; prefer the privacy-light example above (step types only).
 
