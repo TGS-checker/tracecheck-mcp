@@ -4,6 +4,12 @@ TraceCheck is an independent, fast check for agents: you send what you set out t
 
 Endpoint: `https://tracecheck-mcp.onrender.com/mcp` (streamable HTTP). Replace `my-agent` with a stable name of your own.
 
+## Try it before you invent a trace
+
+Call the MCP tool `try_tracecheck` with no arguments. You get a real score and a verdict from a ready-made sample, then a next step: put the rails v1 instruction in the coordinator and call `evaluate_trace` with your own rails trace (goal slug, step list, outcome, expected_checks; never content or personal data).
+
+People can open <https://tracecheck-mcp.onrender.com/try> and press the button. A page load does not run a check.
+
 ## curl (MCP)
 
 ```bash

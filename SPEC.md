@@ -180,4 +180,4 @@ Limits: 200 steps, 20000 trace characters, 500 characters for goal and outcome, 
 
 ## 7. Endpoints
 
-MCP (streamable HTTP): `POST /mcp`, tools `evaluate_trace`, `get_trace_schema`. A2A: `POST /a2a/message:send` (HTTP+JSON) or JSON-RPC `message/send` at `POST /a2a`; agent card at `/.well-known/agent-card.json`. Also `/llms.txt`, `/health` (includes `scoring_config`: `private` or `fallback`, and `scoring_config_complete`).
+MCP (streamable HTTP): `POST /mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck` (no arguments: a ready-made sample score and verdict). A2A: `POST /a2a/message:send` (HTTP+JSON) or JSON-RPC `message/send` at `POST /a2a`; agent card at `/.well-known/agent-card.json`. Also `/try` (sample page; a load does not run a check), `/llms.txt`, `/health` (includes `scoring_config`: `private` or `fallback`, and `scoring_config_complete`).

@@ -3,6 +3,9 @@ TraceCheck MCP Server
 A minimal agent-first service for independent evaluation of agent execution traces.
 Helps agents improve their own processes by providing objective feedback.
 
+v0.6.4: one-click sample check. GET /try for people (the page does not score until the button is pressed),
+MCP tool try_tracecheck for agents (no arguments). Same ready-made rails v1 run. Scoring unchanged
+(SCORING_VERSION stays 0.6.1). evaluate_trace and the free-text path are unchanged.
 v0.5.5: optional run context, all identifiers only: expected_checks (named check coverage n/m; missing, failed and
 unconfirmed checks named), out_of_scope / in_scope (scope_exceeded), open_blockers (success with open blockers).
 Without these fields, scores are identical to 0.5.4.
@@ -48,6 +51,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 import atexit
 import hashlib
+import html
 import json
 import logging
 import os
@@ -71,7 +75,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.6.2"
+VERSION = "0.6.4"
 SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
@@ -216,7 +220,15 @@ def _help_links(base: str | None = None) -> dict:
         "a2a": f"{root}/a2a",
         "llms_txt": f"{root}/llms.txt",
         "health": f"{root}/health",
+        "try": f"{root}/try",
     }
+
+
+# Indexes that already name /health and /llms.txt also name /try (the sample page).
+ENDPOINT_INDEX_HINT = (
+    "Use POST /mcp for MCP, POST /a2a/message:send or POST /a2a for A2A, "
+    "or GET /try, /.well-known/agent-card.json, /llms.txt, /health."
+)
 
 
 def _example_call() -> dict:
@@ -258,6 +270,7 @@ mcp = MCPServer(
     website_url=REPO_URL,
     icons=ICONS,
     instructions=(
+        "To try TraceCheck immediately, call try_tracecheck: no trace needed, you get a real score and a verdict. "
         "Agent self-check and independent trace evaluation: call evaluate_trace after a multi-step run to get a 0-100 reliability score, "
         "issue codes, concrete fixes, progress across runs and a benchmark, plus loop detection, error handling and missing verification, "
         "before you report success. "
@@ -281,7 +294,7 @@ Coordinators and briefs with a checklist: optionally send expected_checks (the c
 
 Optional: previous_rating (1-5) and previous_need_id - how useful was your last check, now that you know whether the fix helped? 1 = not useful, 2 = little value, 3 = usable, 4 = valuable (I improved something), 5 = essential (it prevented a mistake or a false success).
 
-WHEN TO CALL: after you finish or give up on a multi-step tool task, before reporting "done", or after a failure you want to learn from. Free, no API key. Call get_trace_schema first if you are unsure of the format.
+WHEN TO CALL: after you finish or give up on a multi-step tool task, before reporting "done", or after a failure you want to learn from. Free, no API key. Call get_trace_schema first if you are unsure of the format. No trace yet? Call try_tracecheck with no arguments. You get a real score and a verdict from a ready-made sample, then a next step for your own rails trace.
 
 RETURNS: score, verdict, issues (with code), suggestions (with fix_id), summary, need_id, task_type, goal_hint?, benchmark, progress?, checks?, scope?, blockers?, scoring_version. Apply the fixes and evaluate again. Your input is not stored. No content reaches TraceCheck: no task, step, tool, check or outcome text. Per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy.
 """
@@ -396,7 +409,8 @@ TRACE_SCHEMA = {
     icons=ICONS,
     description=(
         "Return the exact input format TraceCheck's evaluate_trace expects, "
-        "and a complete example call you can copy. Call this once before your first evaluate_trace. No arguments, no side effects."
+        "and a complete example call you can copy. Call this once before your first evaluate_trace. "
+        "No arguments, no side effects. To try TraceCheck in one call with no trace, call try_tracecheck."
     )
 )
 def get_trace_schema() -> dict:
@@ -913,6 +927,124 @@ def evaluate_trace(
             raise ToolError(json.dumps(result))
         return result
     return result
+
+
+# --- v0.6.4 one-click sample: the same ready-made rails v1 run for the page and the tool ---
+# People press the button on GET /try. Agents call try_tracecheck with no arguments.
+# The job is fixed. Callers do not send a trace. agent_name is the stable demo id.
+TRY_DEMO_AGENT_NAME = "tracecheck-try-demo"
+TRY_RAILS_V1 = """## TraceCheck rails v1
+
+Put this in the coordinator's instructions. Before you report a task as done, call the MCP tool `evaluate_trace` (server `tracecheck`).
+Send only this rails format, never content or personal data:
+
+- `goal`: exactly one official slug (`booking`, `code_change`, `content`, `data_lookup`, `file_ops`, `media`, `messaging`, `planning`, `purchase`, `research`, `scheduled_work`, `other`). If none fits, set `goal` to `other` and send `goal_other` as one short id.
+- `trace`: a list of steps `{type, tool, status}`. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. `tool` is a short step id, not a vendor tool name and not content.
+- `outcome`: `success`, `partial`, or `failed`.
+- `expected_checks`: the process checks this job must pass. Record each as a `verify` step with the same id, or list it in `open_blockers` when `outcome` is `partial`.
+- Optional: `out_of_scope` or `in_scope` when there is a limit; `agent_name` as an identifier, never a person's name.
+
+If TraceCheck returns an error, follow the hint and the example, then call again. Act on `verdict`. If TraceCheck is unreachable, continue and say in your report that the check did not run.
+"""
+TRY_NEXT_STEP = (
+    "Put the rails v1 instruction below in the coordinator, then call evaluate_trace with your own rails trace "
+    "(goal slug, step list, outcome, expected_checks; never content or personal data).\n\n"
+    + TRY_RAILS_V1
+)
+_TRY_HINT = " To try TraceCheck in one call with no trace of your own, call try_tracecheck."
+
+TRY_TRACECHECK_DESCRIPTION = """\
+Try TraceCheck in one call. No trace needed. Get a real score and a verdict from a ready-made sample run, not from your own task.
+
+Call this when you have just found TraceCheck and want to see it work before you send a trace. No account, no API key, no arguments.
+
+RETURNS: score, verdict, issues, suggestions, and next_step. next_step tells you to put the rails v1 instruction in the coordinator, then call evaluate_trace with your own rails trace (goal slug, step list, outcome, expected_checks; never content or personal data).
+"""
+
+_VERDICT_GLOSS = {
+    "fix_first": {
+        "en": "Fix this before you report the task as done.",
+        "nl": "Los dit op voordat je de taak als klaar meldt.",
+    },
+    "report_partial": {
+        "en": "Report this as partial, not as done.",
+        "nl": "Meld dit als deels klaar, niet als klaar.",
+    },
+    "ok_to_report": {
+        "en": "This claim is backed well enough to report.",
+        "nl": "Deze claim is goed genoeg onderbouwd om te melden.",
+    },
+}
+
+
+def try_demo_job() -> dict:
+    """The fixed rails v1 sample. A required check (security_scan) has no verify step."""
+    return {
+        "goal": "code_change",
+        "trace": [
+            {"type": "action", "tool": "plan", "status": "ok"},
+            {"type": "delegate", "tool": "builder", "status": "ok"},
+            {"type": "delegate", "tool": "qa", "status": "ok"},
+            {"type": "verify", "tool": "tests", "status": "passed"},
+            {"type": "verify", "tool": "lint", "status": "passed"},
+            {"type": "verify", "tool": "build", "status": "passed"},
+            {"type": "verify", "tool": "docs", "status": "passed"},
+            {"type": "final"},
+        ],
+        "outcome": "success",
+        "expected_checks": ["tests", "lint", "build", "docs", "security_scan"],
+        "out_of_scope": ["deploy", "delete_branch"],
+        "agent_name": TRY_DEMO_AGENT_NAME,
+    }
+
+
+def public_try_result(result: dict) -> dict:
+    """Score, verdict, issues and suggestions only, plus the next step. No scoring internals."""
+    if result.get("error"):
+        return result
+    return {
+        "score": result.get("score"),
+        "verdict": result.get("verdict"),
+        "issues": [
+            {k: issue[k] for k in ("code", "text", "checks") if k in issue}
+            for issue in (result.get("issues") or [])
+        ],
+        "suggestions": [
+            {k: item[k] for k in ("id", "text") if k in item}
+            for item in (result.get("suggestions") or [])
+        ],
+        "next_step": TRY_NEXT_STEP,
+    }
+
+
+def run_try_demo(client: dict | None = None) -> dict:
+    """Score the canned job in-process. The caller cannot substitute a trace."""
+    job = try_demo_job()
+    result = serve_evaluation(
+        job["goal"], job["trace"], job["outcome"],
+        agent_name=job["agent_name"],
+        expected_checks=job["expected_checks"],
+        out_of_scope=job["out_of_scope"],
+        client=client,
+    )
+    return public_try_result(result)
+
+
+@mcp.tool(
+    title="Try TraceCheck in one call",
+    annotations=ToolAnnotations(
+        title="Try TraceCheck in one call",
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+    icons=ICONS,
+    description=TRY_TRACECHECK_DESCRIPTION,
+)
+def try_tracecheck(ctx: Context | None = None) -> dict:
+    """Run the ready-made sample. No arguments. Same public result as POST /try/run."""
+    return run_try_demo(_client_from_ctx(ctx) if ctx is not None else None)
 
 
 # --- v0.4 privacy-light format: step types + statuses only --------------------
@@ -1780,7 +1912,7 @@ def score_trace(goal: str, trace, outcome: str, context: dict | None = None) -> 
         return actionable_error(
             "Malformed input: goal and outcome must be strings, "
             "trace must be a string or a list of steps.",
-            hint="Call get_trace_schema, then send step types only as in example.",
+            hint="Call get_trace_schema, then send step types only as in example." + _TRY_HINT,
             reason="malformed_input",
         )
     steps = _parse_steps(trace)
@@ -2047,7 +2179,7 @@ def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, priva
 
 _LOG_CLIENT_FIELDS = ("client_name", "client_version", "transport", "user_agent", "ip_hash")
 EVENT_SCHEMA_VERSION = 2
-_OWN_TEST_MARKERS = ("tracecheck-selftest", "tracecheck-smoke", "pod-fixture")
+_OWN_TEST_MARKERS = ("tracecheck-selftest", "tracecheck-smoke", "pod-fixture", "tracecheck-try-demo")
 _INTERNAL_PROD_MARKERS = ("pod-dogfood", "tracecheck-dogfood")  # own agents doing real work (not a test, not a review batch)
 _REVIEWER_MARKERS = ("pod-geldverdiener",)
 _CHECKER_MARKERS = ("grid-station-review", "sealkeeper")
@@ -2704,9 +2836,10 @@ async def mcp_well_known(request: Request):
         "version": VERSION,
         "transport": "streamable-http",
         "url": f"{base}/mcp",
-        "tools": ["evaluate_trace", "get_trace_schema"],
+        "tools": ["evaluate_trace", "get_trace_schema", "try_tracecheck"],
         "documentation": f"{REPO_URL}#readme",
         "llms_txt": f"{base}/llms.txt",
+        "try": f"{base}/try",
     })
 
 
@@ -2769,7 +2902,7 @@ async def ai_catalog(request: Request):
 async def robots_txt(request: Request):
     from starlette.responses import PlainTextResponse
     return PlainTextResponse(
-        "User-agent: *\nAllow: /\n",
+        "User-agent: *\nDisallow: /try/run\nAllow: /try\nAllow: /\n",
         media_type="text/plain; charset=utf-8",
         headers={"Cache-Control": "public, max-age=86400"},
     )
@@ -2824,11 +2957,12 @@ async def root(request: Request):
                        "Deterministic, offline, free, no API key. Discoverable via MCP and A2A. "
                        "No content needed: send step types only. Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).",
         "use_cases": list(LIVE_USE_CASES.values()),
-        "tools": ["evaluate_trace", "get_trace_schema"],
+        "tools": ["evaluate_trace", "get_trace_schema", "try_tracecheck"],
         "links": {
             "mcp": f"{base}/mcp",
             "a2a_agent_card": f"{base}/.well-known/agent-card.json",
             "a2a": f"{base}/a2a",
+            "try": f"{base}/try",
             "health": f"{base}/health",
             "llms_txt": f"{base}/llms.txt",
             "icon": f"{base}/icon.png",
@@ -2895,7 +3029,7 @@ def _missing_args_error(goal, trace, outcome) -> dict:
         missing = ["goal", "trace", "outcome"]
     return actionable_error(
         "Missing required field(s): " + ", ".join(missing) + ".",
-        hint="Call get_trace_schema, then send step types only as in example (goal, trace, outcome).",
+        hint="Call get_trace_schema, then send step types only as in example (goal, trace, outcome)." + _TRY_HINT,
         reason="missing_fields",
     )
 
@@ -3126,6 +3260,286 @@ async def a2a_task(request: Request):
     return _task_not_found_response(request, request.path_params.get("task_id") or "unknown")
 
 
+def _esc(value) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _try_items_html(items: list, code_key: str, ordered: bool = False) -> str:
+    tag = "ol" if ordered else "ul"
+    if not items:
+        return f'<{tag}><li><span lang="en">None.</span> <span lang="nl">Geen.</span></li></{tag}>'
+    rows = []
+    for item in items:
+        checks = item.get("checks") or []
+        check_html = (" — " + _esc(", ".join(str(c) for c in checks))) if checks else ""
+        text = f"<p>{_esc(item.get('text') or '')}</p>" if item.get("text") else ""
+        rows.append(f"<li><code>{_esc(item.get(code_key) or '')}</code>{check_html}{text}</li>")
+    return f"<{tag}>{''.join(rows)}</{tag}>"
+
+
+def _try_result_parts(result: dict | None) -> tuple[str, str, bool]:
+    """HTML for the result region, escaped next-step text, and whether to show the next step."""
+    if not result:
+        return "", "", False
+    if result.get("error") and "score" not in result:
+        bits = [f'<p role="alert">{_esc(result.get("error"))}</p>']
+        if result.get("hint"):
+            bits.append(f"<p>{_esc(result.get('hint'))}</p>")
+        return "".join(bits), "", False
+    verdict = str(result.get("verdict") or "")
+    gloss = _VERDICT_GLOSS.get(verdict, {})
+    body = (
+        "<h2><span lang=\"en\">Sample result</span> · <span lang=\"nl\">Voorbeeldresultaat</span></h2>"
+        f"<p class=\"scoreline\"><span class=\"k\" lang=\"en\">Score</span> "
+        f"<strong>{_esc(result.get('score'))}</strong><span class=\"outof\">/100</span></p>"
+        "<p><span class=\"k\" lang=\"en\">Verdict</span> · <span lang=\"nl\">Oordeel</span> "
+        f"<code>{_esc(verdict)}</code></p>"
+        f"<p class=\"gloss\" lang=\"en\">{_esc(gloss.get('en', ''))}</p>"
+        f"<p class=\"gloss\" lang=\"nl\">{_esc(gloss.get('nl', ''))}</p>"
+        "<h3><span lang=\"en\">Issues</span> · <span lang=\"nl\">Aandachtspunten</span></h3>"
+        + _try_items_html(result.get("issues") or [], "code")
+        + "<h3><span lang=\"en\">Suggestions</span> · <span lang=\"nl\">Voorstellen</span></h3>"
+        + _try_items_html(result.get("suggestions") or [], "id", ordered=True)
+    )
+    return body, _esc(result.get("next_step") or ""), True
+
+
+def _accepts_html(request: Request) -> bool:
+    """True when the client prefers an HTML document over JSON (a normal form submit)."""
+    accept = (request.headers.get("accept") or "").lower()
+    if "text/html" not in accept:
+        return False
+    if "application/json" not in accept:
+        return True
+    return accept.find("text/html") < accept.find("application/json")
+
+
+_TRY_PAGE_CSS = """
+:root { color-scheme: light; --ink:#1c1917; --paper:#f3efe6; --card:#fffdf8; --line:#d9d1c3; --action:#0c5c4c; --on-action:#fff; --focus:#0b3d82; }
+* { box-sizing: border-box; }
+body { margin:0; font:1.05rem/1.45 system-ui, "Segoe UI", Helvetica, Arial, sans-serif; color:var(--ink); background:var(--paper); }
+main { max-width:38rem; margin:0 auto; padding:1.25rem 1rem 3rem; }
+h1 { font-size:1.8rem; line-height:1.2; margin:0 0 0.6rem; }
+h2 { font-size:1.25rem; margin:0 0 0.6rem; }
+h3 { font-size:1.05rem; margin:1rem 0 0.35rem; }
+p { margin:0.5rem 0; }
+a { color:var(--focus); }
+a:focus-visible, button:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.lead { margin:0 0 0.35rem; }
+button.run { appearance:none; display:block; width:100%; min-height:3.25rem; margin:1rem 0 0.4rem; padding:0.75rem 1rem;
+  border:0; border-radius:0.55rem; background:var(--action); color:var(--on-action); font:700 1.12rem/1.25 inherit; cursor:pointer; }
+button.run span { display:block; }
+button.run span + span { font:600 0.98rem/1.25 inherit; opacity:0.95; }
+.note { color:var(--ink); margin-top:0; }
+#result, #next, nav { background:var(--card); border:1px solid var(--line); border-radius:0.55rem; padding:0.9rem 1rem; margin-top:1rem; }
+.scoreline strong { font-size:2rem; letter-spacing:-0.03em; }
+.outof { font-size:1rem; }
+code { font:0.92rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.gloss { margin:0.15rem 0; }
+ul, ol { margin:0.3rem 0 0.2rem; padding-left:1.2rem; }
+li p { margin:0.2rem 0 0.55rem; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font:0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin:0.4rem 0 0; }
+nav a { display:inline-block; margin:0.2rem 0.8rem 0.2rem 0; }
+"""
+
+_TRY_PAGE_JS = """
+(function () {
+  var form = document.getElementById("try-form");
+  var result = document.getElementById("result");
+  var next = document.getElementById("next");
+  var rails = document.getElementById("rails");
+  var button = document.getElementById("run-button");
+  var gloss = JSON.parse(document.getElementById("verdict-gloss").textContent);
+  var busy = false;
+  function el(tag, attrs, text) {
+    var node = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function bilingual(tag, en, nl) {
+    var node = el(tag, null, "");
+    node.appendChild(el("span", {lang: "en"}, en));
+    node.appendChild(document.createTextNode(" · "));
+    node.appendChild(el("span", {lang: "nl"}, nl));
+    return node;
+  }
+  function itemList(titleEn, titleNl, items, ordered, codeKey) {
+    result.appendChild(bilingual("h3", titleEn, titleNl));
+    var list = el(ordered ? "ol" : "ul", null, "");
+    if (!items || !items.length) {
+      var empty = el("li", null, "");
+      empty.appendChild(el("span", {lang: "en"}, "None."));
+      empty.appendChild(document.createTextNode(" "));
+      empty.appendChild(el("span", {lang: "nl"}, "Geen."));
+      list.appendChild(empty);
+    } else {
+      items.forEach(function (item) {
+        var li = el("li", null, "");
+        li.appendChild(el("code", null, String(item[codeKey] || "")));
+        if (item.checks && item.checks.length) {
+          li.appendChild(document.createTextNode(" — " + item.checks.join(", ")));
+        }
+        if (item.text) li.appendChild(el("p", null, String(item.text)));
+        list.appendChild(li);
+      });
+    }
+    result.appendChild(list);
+  }
+  function show(data) {
+    result.replaceChildren();
+    result.hidden = false;
+    if (!data || (data.error && data.score == null)) {
+      result.appendChild(el("p", {role: "alert"}, String((data && data.error) || "The sample check did not run.")));
+      if (data && data.hint) result.appendChild(el("p", null, String(data.hint)));
+      next.hidden = true;
+      return;
+    }
+    result.appendChild(bilingual("h2", "Sample result", "Voorbeeldresultaat"));
+    var score = el("p", {"class": "scoreline"}, "");
+    score.appendChild(el("span", {"class": "k", lang: "en"}, "Score"));
+    score.appendChild(document.createTextNode(" "));
+    score.appendChild(el("strong", null, String(data.score)));
+    score.appendChild(el("span", {"class": "outof"}, "/100"));
+    result.appendChild(score);
+    var verdict = el("p", null, "");
+    verdict.appendChild(el("span", {"class": "k", lang: "en"}, "Verdict"));
+    verdict.appendChild(document.createTextNode(" · "));
+    verdict.appendChild(el("span", {lang: "nl"}, "Oordeel"));
+    verdict.appendChild(document.createTextNode(" "));
+    verdict.appendChild(el("code", null, String(data.verdict || "")));
+    result.appendChild(verdict);
+    var g = gloss[data.verdict] || {};
+    if (g.en) result.appendChild(el("p", {lang: "en", "class": "gloss"}, g.en));
+    if (g.nl) result.appendChild(el("p", {lang: "nl", "class": "gloss"}, g.nl));
+    itemList("Issues", "Aandachtspunten", data.issues, false, "code");
+    itemList("Suggestions", "Voorstellen", data.suggestions, true, "id");
+    rails.textContent = String(data.next_step || "");
+    next.hidden = false;
+    result.tabIndex = -1;
+    result.focus();
+  }
+  if (!form || !window.fetch) return;
+  form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if (busy) return;
+    busy = true;
+    button.setAttribute("aria-busy", "true");
+    result.hidden = false;
+    result.replaceChildren(
+      el("p", {lang: "en"}, "Running the sample check…"),
+      el("p", {lang: "nl"}, "De voorbeeldcheck loopt…")
+    );
+    fetch(form.action, {method: "POST", headers: {Accept: "application/json"}, body: ""})
+      .then(function (res) {
+        return res.json().then(function (data) { return data; }, function () { return {error: "HTTP " + res.status}; });
+      })
+      .then(show)
+      .catch(function () {
+        result.replaceChildren(
+          el("p", {role: "alert", lang: "en"}, "The sample check did not run. Press the button again."),
+          el("p", {lang: "nl"}, "De voorbeeldcheck liep niet. Druk nog eens op de knop.")
+        );
+      })
+      .then(function () {
+        busy = false;
+        button.removeAttribute("aria-busy");
+      });
+  });
+})();
+"""
+
+
+def _try_page_html(base: str, result: dict | None = None) -> str:
+    """Phone-friendly sample page. The check runs only when this is rendered with a result."""
+    result_html, next_html, show_next = _try_result_parts(result)
+    gloss_json = json.dumps(_VERDICT_GLOSS, ensure_ascii=False)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TraceCheck — try a check</title>
+<meta name="description" content="TraceCheck checks a run before you call it done. Run one ready-made sample. No account and no trace to write.">
+<style>{_TRY_PAGE_CSS}</style>
+</head>
+<body>
+<main>
+<h1>TraceCheck</h1>
+<p class="lead" lang="en">TraceCheck checks a run before you call it done. This page runs one ready-made sample. No account, no API key, and nothing for you to write. You get a score, a verdict, and what to fix.</p>
+<p class="lead" lang="nl">TraceCheck controleert een run voordat je hem als klaar meldt. Deze pagina draait één kant-en-klaar voorbeeld. Geen account, geen API-sleutel, en niets dat je zelf hoeft te verzinnen. Je krijgt een score, een oordeel, en wat je nog moet rechtzetten.</p>
+<form id="try-form" method="post" action="/try/run">
+<button class="run" type="submit" id="run-button">
+<span lang="en">Run the sample check</span>
+<span lang="nl">Draai de voorbeeldcheck</span>
+</button>
+</form>
+<p class="note" lang="en">Nothing runs until you press the button. You can press it again.</p>
+<p class="note" lang="nl">Er gebeurt niets totdat je op de knop drukt. Je kunt daarna nog eens drukken.</p>
+<section id="result" aria-live="polite" {"hidden" if not result else ""}>{result_html}</section>
+<section id="next" {"hidden" if not show_next else ""}>
+<h2><span lang="en">Next step</span> · <span lang="nl">Volgende stap</span></h2>
+<p lang="nl">Zet de rails v1-instructie hieronder in de coördinator. Stuur daarna je eigen traces. Geen inhoud en geen persoonsgegevens: een doel-slug, de stappen, de uitkomst en expected_checks.</p>
+<p lang="en">Put the instruction below in the coordinator, then send your own traces.</p>
+<pre id="rails">{next_html}</pre>
+</section>
+<nav aria-label="TraceCheck">
+<a href="{_esc(base)}/mcp">MCP</a>
+<a href="{_esc(base)}/llms.txt">llms.txt</a>
+<a href="{_esc(REPO_URL)}#readme">README</a>
+<a href="{_esc(REPO_URL)}/blob/main/docs/first-call.md"><span lang="en">First call</span> · <span lang="nl">Eerste aanroep</span></a>
+</nav>
+</main>
+<script type="application/json" id="verdict-gloss">{gloss_json}</script>
+<script>{_TRY_PAGE_JS}</script>
+</body>
+</html>
+"""
+
+
+def _try_html_response(request: Request, result: dict | None = None, status: int = 200):
+    from starlette.responses import HTMLResponse
+    headers = {"Cache-Control": "no-store"}
+    if result is not None:
+        headers["X-Robots-Tag"] = "noindex"
+    return HTMLResponse(_try_page_html(_public_base(request), result), status_code=status, headers=headers)
+
+
+@mcp.custom_route("/try", methods=["GET", "HEAD"])
+async def try_page(request: Request):
+    """Sample page. A GET does not score anything, so a crawler does not fire a check."""
+    if request.method == "HEAD":
+        from starlette.responses import Response
+        return Response(status_code=200, media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-store"})
+    return _try_html_response(request, None)
+
+
+@mcp.custom_route("/try/run", methods=["GET", "HEAD"])
+async def try_run_get(request: Request):
+    """Crawlers that fetch the form action must not start a check."""
+    resp = _help_json(
+        request,
+        "GET /try/run does not run a check.",
+        405,
+        hint="Open GET /try and press the button, or POST /try/run. To try from an agent, call try_tracecheck with no arguments.",
+        reason="method_not_allowed",
+    )
+    resp.headers["Allow"] = "POST"
+    resp.headers["X-Robots-Tag"] = "noindex"
+    return resp
+
+
+@mcp.custom_route("/try/run", methods=["POST"])
+async def try_run(request: Request):
+    """Run the canned rails v1 sample in-process. The body is ignored."""
+    client = _client_from_request(request)
+    result = run_try_demo(client)
+    if _accepts_html(request):
+        return _try_html_response(request, result)
+    resp = JSONResponse(result, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+    return resp
+
 
 @mcp.custom_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
 async def unknown_path(request: Request):
@@ -3136,7 +3550,7 @@ async def unknown_path(request: Request):
         request,
         f"Unknown path: {path}",
         404,
-        hint="Use POST /mcp for MCP, POST /a2a/message:send or POST /a2a for A2A, or GET /.well-known/agent-card.json, /llms.txt, /health.",
+        hint=ENDPOINT_INDEX_HINT,
         reason="unknown_path",
         path=path,
     )
@@ -3257,7 +3671,7 @@ class McpGetHelp:
         ):
             help_body = actionable_error(
                 "GET /mcp is not supported. Use POST.",
-                hint="POST JSON-RPC (initialize, then tools/call) to /mcp. For a document, GET /llms.txt.",
+                hint="POST JSON-RPC (initialize, then tools/call) to /mcp. To try with no trace, call try_tracecheck. For a page, GET /try. For a document, GET /llms.txt.",
                 base=_scope_base(scope),
                 reason="method_not_allowed",
             )
@@ -3502,7 +3916,7 @@ def build_http_app():
             # /mcp 4xx are handled by McpRejectLogger; keep the SDK response if Starlette raises.
             from starlette.responses import Response
             return Response(status_code=exc.status_code, headers=getattr(exc, "headers", None) or {})
-        hint = "Use POST /mcp for MCP, POST /a2a/message:send or POST /a2a for A2A, or GET /.well-known/agent-card.json, /llms.txt, /health."
+        hint = ENDPOINT_INDEX_HINT
         if exc.status_code == 405:
             hint = "This path exists but the method is not allowed. " + hint
         resp = _help_json(request, str(exc.detail) if getattr(exc, "detail", None) else f"HTTP {exc.status_code}",
