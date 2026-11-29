@@ -13,8 +13,9 @@ data/*.csv
 data/*private*
 data/profiles*
 *.events.jsonl
-# PRIVATE scoring knowledge (tuned config + golden results) never belongs in this public repo.
-# The live service reads it from a Render Secret File; only scoring_config.fallback.json is public.
+# PRIVATE scoring knowledge never belongs in this public repo.
+# The live service reads the tuned config from a Render Secret File.
+# The scoring implementation lives in a private package, not in this tree.
 scoring-config*.json
 scoring.json
 scoring-golden*.json

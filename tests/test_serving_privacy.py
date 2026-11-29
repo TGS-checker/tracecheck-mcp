@@ -31,6 +31,15 @@ def test_serving_json_is_aggregate_only():
         assert row["n"] >= data["min_n"]["fix"]
 
 
+def test_scoring_implementation_is_not_in_the_public_tree():
+    assert not (ROOT / "scoring_config.fallback.json").exists()
+    assert not (ROOT / "scripts" / "learn.py").exists()
+    assert not (ROOT / "scripts" / "make_scoring_golden.py").exists()
+    text = (ROOT / "server.py").read_text()
+    for needle in ("def score_steps", "def score_trace", "near_dup_similarity", "WHAT_TO_VERIFY = {"):
+        assert needle not in text, needle
+
+
 def test_no_private_data_files_in_repo():
     for p in ROOT.rglob("*"):
         if ".venv" in p.parts or ".git" in p.parts:

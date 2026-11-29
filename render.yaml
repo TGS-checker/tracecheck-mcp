@@ -8,3 +8,10 @@ services:
     envVars:
       - key: PUBLIC_URL
         value: https://tracecheck-mcp.onrender.com   # change to the URL Render assigns
+      - key: TRACECHECK_REQUIRE_SCORING
+        value: "1"
+      - key: TRACECHECK_SCORING_REPO
+        value: git@github.com:TGS-checker/tracecheck-scoring.git
+      # Also required, set in the dashboard and not committed: Secret File scoring_deploy_key,
+      # and TRACECHECK_SCORING_CONFIG_PATH pointing at the existing tuned-config Secret File.
+      # See docs/hosting.md. Do not put key or config contents here.

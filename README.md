@@ -116,9 +116,9 @@ The score (0-100) says whether the outcome you claimed is honestly backed by the
 
 Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply the suggestions, then call again with `previous_need_id` set to the previous `need_id`. The score says whether the claim is honestly backed by the steps, not whether the work itself is good.
 
-## Scoring configuration
+## Scoring
 
-The scoring code in this repository is open. The tuned scoring configuration that runs on the hosted service is private: it is calibrated continuously against reviewer judgments and real agent outcomes. A local install uses a generic public fallback (`scoring_config.fallback.json`). It works and returns the same issue codes and fix ids, but its scores are not comparable to the hosted service. `GET /health` shows which configuration is active (`scoring_config`: `private` or `fallback`). The [spec](SPEC.md) describes what goes in and comes out, not how scores are computed.
+The hosted service scores a rails v1 call and returns a 0-100 result, a verdict, issue codes and fixes. This repository is the MCP and A2A host: it checks the call, then asks a private scoring package for the result. A public checkout does not include that package and does not score. `GET /health` on the hosted service reports `scoring_config: private`. The [spec](SPEC.md) describes what goes in and what comes out. How a score is chosen is not part of this repository. Hosting setup: [docs/hosting.md](docs/hosting.md).
 
 ## Tools
 | Tool | Purpose |
@@ -130,7 +130,7 @@ The scoring code in this repository is open. The tuned scoring configuration tha
 ## Quickstart
 ```bash
 pip install -r requirements.txt          # mcp>=2.3 (the MCPServer API)
-python server.py                         # stdio (local MCP clients)
+python server.py                         # stdio (local MCP clients). Scoring needs the private package; see docs/hosting.md
 python server.py --http                  # streamable HTTP on $PORT (default 8000)
 #   MCP:        http://localhost:8000/mcp
 #   Agent card: http://localhost:8000/.well-known/agent-card.json  (also /.well-known/agent.json)
@@ -141,7 +141,7 @@ python examples/run_examples.py          # scores the sample traces
 ```
 Env: `TRACECHECK_TRANSPORT=http`, `PORT`, `HOST` (default 0.0.0.0), `PUBLIC_URL` (put into the agent card), `TRACECHECK_IP_SALT` (salt for the IP hash), `TRACECHECK_LOG_FILE` (default `/workspace/artifacts/tracecheck/calls.jsonl`, falls back to `~/.tracecheck/calls.jsonl`).
 
-Docker: `docker build -t tracecheck . && docker run -p 8000:8000 tracecheck`
+Docker: `docker build -t tracecheck . && docker run -p 8000:8000 tracecheck` starts the host. The image scores only when the private package is installed at startup. See [docs/hosting.md](docs/hosting.md).
 
 ## Local stdio config
 ```json
@@ -203,26 +203,20 @@ Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHEC
 
 ## What's new in v0.6.1
 
-- A run that does its checks and then hands off is no longer flagged as `handoff_before_verification` because of an earlier step that only prepared the hand-off.
 - When a `previous_need_id` cannot be used (unknown, cleared by a restart, or from another agent), `progress` now says so and what to send instead (`previous_need_id_status`, `what_to_do`), and a line in `notes` points to it. The score is still returned.
-- The summary says that error recovery counts the errors that occurred in the run, also when they were recovered.
-- `scoring_version` 0.6.1: scores change only for the hand-off pattern above; all other runs score as in 0.6.0.
+- `scoring_version` stays 0.6.1.
 
 ## What's new in v0.6.0
 
-- New step type `delegate` (work given to a sub-agent or another agent) and a new code `delegated_without_verification`: delegating is not a verification; check the delegate's result yourself.
-- New codes `repeated_retry_without_change` (the same retry after the same failure) and `low_check_coverage` (few expected checks passed, also in an honest partial report).
-- Hand-offs: handing over while a check is still failed or partial is flagged as `handoff_before_verification`, also when the outcome is failed. Asking approval for a plan before any work is written is no longer flagged. The other party's answer to a hand-off (such as a rejection) is read as the outcome, not as an unrecovered error.
-- A failed outcome counts against goal alignment, and a success claim after writes without a verification weighs heavier.
-- Task type: new type `planning` (schedule changes, plans). Each result has `task_type` (`category`, `confidence`). When the task type is unclear, no benchmark or type-specific advice is given and `goal_hint` says how to make the goal clearer without sending content.
+- New step type `delegate`. New issue codes are listed in [SPEC.md](SPEC.md): `delegated_without_verification`, `repeated_retry_without_change`, and `low_check_coverage`.
+- New task type `planning`. Each result has `task_type` (`category`, `confidence`). When the task type is unclear, no benchmark is given.
 - The log line moves to event schema 2 (step types with status and sequence numbers within the call, outcome status, verdict). It was published in the [data policy](docs/data-policy.md) before this release.
-- `scoring_version` 0.6.0: scores change for the patterns above; other runs score as in 0.5.7.
+- `scoring_version` 0.6.0.
 
 ## What's new in v0.5.7
 
-- Every result includes a `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. It is the stable way to read the score (the same field is on A2A). Hard flags such as a success claim with open checks, or an action outside the given scope, are never `ok_to_report`.
-- A short [how to read the score](#how-to-read-the-score) guide: 90+ usually holds up; 70-89 small gaps (a clean run in the high 80s can still be ok to report); 50-69 the claim is not covered; 0-49 do not report done. An honest partial typically lands around 85-94 and stays `report_partial`. The score does not say whether the work itself is good, only whether the claim is honestly backed by verification.
-- `scoring_version` 0.5.7: scores are identical to 0.5.6; only `verdict` is new.
+- Every result includes a `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. It is the stable way to read the score (the same field is on A2A). Follow `verdict`.
+- `scoring_version` 0.5.7: the number is unchanged from 0.5.6; `verdict` is new.
 
 ## What's new in v0.5.6
 
@@ -255,9 +249,8 @@ Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHEC
 
 ## What's new in v0.5.2
 
-- `dimensions.error_recovery` is `null` (not 100) when it does not apply; `not_applicable` lists it and `not_applicable_reason` says why. It never counts in `score`.
+- `dimensions.error_recovery` is `null` when it does not apply; `not_applicable` lists it and `not_applicable_reason` says why.
 - `progress` compares `resolved`, `still_open` and `new` only between checks of the same goal type, like `score_delta`; otherwise they are `null` and `not_compared` explains why. `compared_via` tells you whether `previous_need_id` or your `agent_id` picked the previous check.
-- Calibration: a handoff before any verification, and a partial result without a handover of the remaining work, now weigh a little heavier. A typed verify step (`verify_kind`) counts for observability even when the kind does not fit the goal.
 
 ## What's new in v0.5.1
 
@@ -280,7 +273,7 @@ Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHEC
 
 - `GET /llms.txt`: a plain-markdown summary for agents (what TraceCheck is, when to call it, endpoints, a minimal privacy-light call).
 - Descriptions rewritten in the words agents use when they need this: verify my run, self-check, did I succeed, evaluate trace, detect loops, reliability score.
-- New step type `final` (aliases: done, finish, end, answer, report): a trace ending in a bare `final`, e.g. `"action:create error > action:send error > final"`, is now scored as privacy-light. Scores of existing traces are unchanged.
+- New step type `final`. A trace can end with that step.
 
 ## What's new in v0.4 (privacy release)
 - **Content-free logging:** `goal_preview` is gone; no goal/trace/outcome text is logged. New log field `privacy_mode`.
@@ -293,4 +286,4 @@ Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHEC
 ## What's new in v0.3
 - Adds an efficiency view, stronger checks on success claims and error handling, and call logging without content (see [Privacy](#privacy-what-is-logged)). API unchanged (`dimensions` gains `efficiency`).
 
-The files in `examples/` are rails v1 calls. `python examples/run_examples.py` scores them with the local configuration, which is not the hosted configuration.
+The files in `examples/` are rails v1 calls. `python examples/run_examples.py` sends them to the local host. It scores them only when the private scoring package is installed.

@@ -31,7 +31,7 @@ All fields of the 0.5.7 line stay (see the table below). New or changed in 0.6.0
 | `verdict` | `ok_to_report`, `report_partial` or `fix_first`. |
 | `steps` | One short code per step (max 200): step type and status, for example `ve.passed`, plus sequence numbers within this single check: `t2` = the second distinct tool in this check, `g1` = the first distinct label, `c1` = the first item of your `expected_checks`. Optionally a role from a fixed list (`rdelegate`, `rwrite`, `rdeploy`, `rpay`, `rsend`, `rread`) and the verify kind (`vtest`, `vhuman`, ...). Never a tool name, check id or label. |
 | `steps_total`, `steps_truncated` | How many steps the trace had, and whether `steps` was cut at 200. |
-| `goal_features` | The task type read from your goal (`category`), how many task-type keywords matched (`category_hits`), whether it fit more than one type (`category_ambiguous`), the `confidence` (`high`, `medium`, `low`) and the goal length in words as a bucket (`len_bucket`: `0`, `1`, `2-3`, `4-8`, `9+`). Never the goal text. |
+| `goal_features` | The task type read from your goal (`category`), a count of how strongly it matched (`category_hits`), whether it fit more than one type (`category_ambiguous`), the `confidence` (`high`, `medium`, `low`) and the goal length in words as a bucket (`len_bucket`: `0`, `1`, `2-3`, `4-8`, `9+`). Never the goal text. |
 | `taxonomy_version`, `config_sha` | Which version of the task-type list and which scoring configuration (a short hash) produced the result. |
 | `parse_notes` | Codes about how the trace was read: `compact_string`, `free_text`, `type_alias`, `id_hashed`, `status_unknown`, `decision_after_handoff`. |
 | `dedupe_key` | A short hash of agent id, the `steps` codes, the outcome status and the day, used to count repeated identical checks once. |
@@ -88,4 +88,4 @@ For service health and for knowing whether the service is findable and used, the
 - Log lines are never shared or sold; they are used only to improve the checks.
 - The service does not call other services with what you send.
 
-The scoring code is open source. Questions or concerns: open an issue at https://github.com/TGS-checker/tracecheck-mcp/issues.
+Questions or concerns: open an issue at https://github.com/TGS-checker/tracecheck-mcp/issues.

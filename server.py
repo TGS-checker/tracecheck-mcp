@@ -1,59 +1,9 @@
-"""
-TraceCheck MCP Server
-A minimal agent-first service for independent evaluation of agent execution traces.
-Helps agents improve their own processes by providing objective feedback.
+"""TraceCheck MCP and A2A host.
 
-v0.7.0: rails v1 is the only evaluate_trace contract. goal is an official slug, trace is a step list
-(or the compact equivalent), outcome is success|partial|failed, expected_checks is required, and
-goal_other is required when goal is other. Free-text traces and sentence goals are teaching errors,
-not scores. Scoring of privacy-light steps is unchanged (scoring_version stays 0.6.1).
-GET /try, POST /try/run and try_tracecheck stay: the canned rails sample still scores.
-v0.6.5: response contract for calling agents (scoring unchanged, SCORING_VERSION stays 0.6.1).
-Every scored result has previous_linked true/false, and linked_need_id when the sent previous_need_id
-was linked. An unusable id (unknown, expired, or another agent's) keeps the one 0.6.1 learning message.
-summary names the task type, and on a run with no issues says what was checked.
-rate_limited returns a teaching error with a wait and the next call; the body is never empty.
-v0.6.4: one-click sample check. GET /try for people (the page does not score until the button is pressed),
-MCP tool try_tracecheck for agents (no arguments). Same ready-made rails v1 run. Scoring unchanged
-(SCORING_VERSION stays 0.6.1).
-v0.5.5: optional run context, all identifiers only: expected_checks (named check coverage n/m; missing, failed and
-unconfirmed checks named), out_of_scope / in_scope (scope_exceeded), open_blockers (success with open blockers).
-Without these fields, scores are identical to 0.5.4.
-v0.5.4: trust and discovery, scoring unchanged (SCORING_VERSION stays 0.5.3): MCP server card, AI catalog,
-content-free stage counters, strict step shape (identifiers only), privacy block in results, agent_name log hygiene.
-v0.5.3: outcome-aware verification fix text, what_to_verify names a lowered requirement, verify-before-handoff
-as preferred order, expired previous_need_id explained in progress (requested_previous_need_id).
-v0.5.2: error_recovery is null (not 100) in dimensions/summary when not applicable, with the reason; progress compares
-resolved/still_open/new per goal type only (like score_delta); a typed verify step (verify_kind) adds observability.
-v0.5.1: order and open-end codes (handoff_before_verification, unresolved_partial_observation,
-write_before_complete_data, partial_outcome_without_handover), step type handoff, result fixes start with the
-goal-specific check, error recovery not applicable without errors, progress compares score_delta per goal type only.
-v0.5.0: issue codes + fix ids (codes are the contract), host reasons, optional agent_id / previous_rating /
-previous_need_id, need_id, progress, benchmark + measured fix effectiveness from data/serving.json, content-free
-event schema, POD scoring points (incomplete data, verify_kind, requirement_lowered, stakes, responsive sub-scores).
-v0.4.3: host-principle fixes. POST /a2a/message:send returns HTTP 200 with a help message + example
-on a plain-text first call (and scores a compact privacy-light trace if the text is one);
-aliases /a2a/health, /a2a/.well-known/agent-card.json; GET/HEAD /a2a; evaluate_trace is
-lenient on missing fields and returns a ready-to-use example; GET /.well-known/mcp.json and
-/robots.txt. Scoring unchanged from v0.4.2.
-v0.4.2: framework integration docs (docs/integrations/), linked from /llms.txt. Scoring unchanged.
-v0.4.1: GET /llms.txt, descriptions in agent search language (verify my run, self-check, detect loops,
-did I succeed), and a trailing bare 'final' step now counts as privacy-light (step type 'final').
-v0.4.0 (privacy release): content-free logging (no goal/trace/outcome text is stored, only scores and
-counts) and a privacy-light trace format: send step types + statuses only (list of {"type","tool","status"}
-or 'action:search ok > error > retry > verify passed'), scored by score_steps(). Free-text path unchanged.
-v0.3.1: tool titles + annotations (read-only, idempotent), per-argument schema descriptions, icons,
-websiteUrl, GET / description, /icon.png + /icon.svg. Scoring unchanged from v0.3.0.
-v0.3: evaluator adds loop/redundancy detection (efficiency dimension), per-error recovery check,
-"evidence over claims" for success words, critical-flaw score caps, and richer call logging
-(client name/version, user-agent, hashed IP, stdout TRACECHECK_CALL lines). v0.2 base: original/server.py.
-Other additions:
-- LOG_FILE configurable via TRACECHECK_LOG_FILE (default unchanged)
-- get_trace_schema helper tool
-- agent-oriented tool descriptions
-- optional streamable HTTP transport (--http or TRACECHECK_TRANSPORT=http, binds $PORT)
-  with /health, /.well-known/agent-card.json (+ legacy /.well-known/agent.json)
-  and a minimal A2A HTTP+JSON endpoint POST /a2a/message:send (+ JSON-RPC message/send at POST /a2a)
+Rails v1 is the only evaluate_trace contract: an official goal slug, a step list,
+an outcome, and expected_checks. This process checks that shape, then asks the
+private scoring package for a result when that package is installed. A checkout
+of this repository alone does not score. scoring_version stays 0.6.1.
 """
 
 from mcp.server import MCPServer  # mcp SDK >= 2.x (MCPServer replaced FastMCP)
@@ -86,7 +36,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 VERSION = "0.7.0"
-SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool. 0.6.2 through 0.7.0 do not change scores.
+SCORING_VERSION = "0.6.1"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
@@ -94,94 +44,6 @@ _CALL_STREAM = sys.stderr
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("tracecheck")
 
-# --- Scoring configuration ---------------------------------------------------------
-# The scoring code is open; the tuned scoring knowledge (weights, caps, thresholds, word and
-# status lists) is private. Load order: TRACECHECK_SCORING_CONFIG_PATH (a secret file), then
-# TRACECHECK_SCORING_CONFIG (JSON string), then the public fallback in this repo. The public
-# fallback is generic and coarse: it works and gives sensible scores, but it is not the tuned
-# configuration that runs live. Only the source is ever logged or exposed, never values.
-SCORING_CONFIG_FALLBACK_FILE = Path(__file__).with_name("scoring_config.fallback.json")
-_SCORING_SECTIONS = ("weights", "caps", "efficiency", "steps", "text", "statuses", "words")
-
-
-def _config_shape_errors(cfg, ref) -> list:
-    """Key names (never values) of whole sections that are missing or wrong-typed. Such a config is unusable."""
-    if not isinstance(cfg, dict):
-        return ["<root>"]
-    return [top for top in list(_SCORING_SECTIONS) + ["goal_categories", "verify_fit"] if not isinstance(cfg.get(top), dict)]
-
-
-def _fill_missing_keys(cfg: dict, ref: dict) -> list:
-    """Fill keys that a (older) private config lacks with the public fallback value, in place.
-
-    This lets new code run on an older private config without breaking live scoring: only the new keys
-    use coarse fallback values. Returns the filled key names (never values). New goal categories are put
-    first, because they are more specific than the older ones."""
-    filled = []
-    for top in _SCORING_SECTIONS:
-        for k, v in ref[top].items():
-            if k not in cfg[top]:
-                cfg[top][k] = v
-                filled.append(f"{top}.{k}")
-    new_cats = {k: v for k, v in ref["goal_categories"].items() if k not in cfg["goal_categories"]}
-    if new_cats:
-        cfg["goal_categories"] = {**new_cats, **cfg["goal_categories"]}
-        filled += [f"goal_categories.{k}" for k in new_cats]
-    for k, v in ref["verify_fit"].items():
-        if k not in cfg["verify_fit"]:
-            cfg["verify_fit"][k] = v
-            filled.append(f"verify_fit.{k}")
-    return filled
-
-
-SCORING_CONFIG_FILLED: list = []  # key names filled from the fallback (complete private config -> empty)
-
-
-def load_scoring_config(env=None) -> tuple[dict, str]:
-    """Return (config, source) with source 'private' or 'fallback'. Never logs values."""
-    env = os.environ if env is None else env
-    fallback = json.loads(SCORING_CONFIG_FALLBACK_FILE.read_text(encoding="utf-8"))
-    SCORING_CONFIG_FILLED.clear()
-    candidates = []
-    path = (env.get("TRACECHECK_SCORING_CONFIG_PATH") or "").strip()
-    if path:
-        try:
-            candidates.append(("path", Path(path).read_text(encoding="utf-8")))
-        except OSError as exc:
-            # Diagnose without values: error kind and which file names nearby look like a scoring file.
-            parent = Path(path).parent
-            try:
-                near = sorted(n.name for n in parent.iterdir() if "scor" in n.name.lower())[:5]
-                n_files = len(list(parent.iterdir()))
-            except OSError:
-                near, n_files = [], -1
-            logger.warning("scoring_config_error=path_unreadable kind=%s dir_exists=%s dir_files=%s similar=%s",
-                           type(exc).__name__, parent.is_dir(), n_files, ",".join(repr(n) for n in near) or "-")
-    raw = (env.get("TRACECHECK_SCORING_CONFIG") or "").strip()
-    if raw:
-        candidates.append(("env", raw))
-    for kind, text in candidates:
-        try:
-            cfg = json.loads(text)
-        except ValueError:
-            logger.warning("scoring_config_error=%s_invalid_json", kind)
-            continue
-        missing = _config_shape_errors(cfg, fallback)
-        if missing:
-            logger.warning("scoring_config_error=%s_incomplete keys=%s", kind, ",".join(missing[:20]))
-            continue
-        filled = _fill_missing_keys(cfg, fallback)
-        if filled:
-            SCORING_CONFIG_FILLED.extend(filled)
-            logger.warning("scoring_config_partial=%s filled_from_fallback=%d keys=%s", kind, len(filled),
-                           ",".join(filled[:40]))
-        return cfg, "private"
-    return fallback, "fallback"
-
-
-SC, SCORING_CONFIG_SOURCE = load_scoring_config()
-logger.info("scoring_config=%s", SCORING_CONFIG_SOURCE)
-_W, _CAPS, _EFF, _ST, _TX = SC["weights"], SC["caps"], SC["efficiency"], SC["steps"], SC["text"]
 
 REPO_URL = "https://github.com/TGS-checker/tracecheck-mcp"
 LIVE_URL = "https://tracecheck-mcp.onrender.com"
@@ -253,6 +115,15 @@ _GOAL_ALIAS = {
 }
 STEP_STATUSES = ("ok", "partial", "empty", "error", "failed", "timeout", "passed")
 STEP_TYPES_PUBLIC = ("action", "observe", "error", "retry", "fallback", "verify", "final", "handoff", "delegate")
+
+# Official step types only until the private scoring package replaces this map.
+_STEP_TYPES = {name: name for name in STEP_TYPES_PUBLIC}
+_ACTING = ("action", "retry", "fallback", "delegate")
+VERIFY_KINDS = ("api", "script", "visual", "human", "end_to_end", "test")
+VERDICTS = ("ok_to_report", "report_partial", "fix_first")
+SCORING_CONFIG_SOURCE = "unavailable"
+SCORING_CONFIG_FILLED: list = []
+CONFIG_SHA = "000000000000"
 _TRACE_HINT = (
     "Send trace as a JSON list of step objects, for example "
     "{\"type\":\"action\",\"tool\":\"update_page\",\"status\":\"ok\"}. "
@@ -501,81 +372,6 @@ def get_trace_schema() -> dict:
     return TRACE_SCHEMA
 
 
-# --- v0.3 heuristics helpers -------------------------------------------------
-_ERROR_WORDS = list(SC["words"]["error"])
-_NEGATED_ERRORS = list(SC["words"]["negated_errors"])
-_RECOVERY_WORDS = list(SC["words"]["recovery"])
-_VERIFY_WORDS = list(SC["words"]["verify"])
-_SUCCESS_WORDS = list(SC["words"]["success_text"])
-_STEP_PREFIX = re.compile(r"^\s*(?:step\s*)?\d+\s*[.):-]\s*|^\s*[-*]\s*", re.I)
-
-
-def _has_error(line_l: str) -> bool:
-    for neg in _NEGATED_ERRORS:
-        line_l = line_l.replace(neg, " ")
-    return any(w in line_l for w in _ERROR_WORDS)
-
-
-def _has(line_l: str, words) -> bool:
-    return any(w in line_l for w in words)
-
-
-def _tokens(line: str) -> list:
-    return re.findall(r"[a-z0-9_]+", _STEP_PREFIX.sub("", line.lower()))
-
-
-def _find_redundant(lines: list) -> tuple:
-    """Return (redundant_count, most_repeated_step, repeat_count).
-    A step is redundant if it repeats an earlier step exactly or nearly. Repeating a step right after an error
-    counts as a retry, within a limit."""
-    seen, redundant, counts, retry_run = [], 0, {}, 0
-    prev_error = False
-    for line in lines:
-        toks = _tokens(line)
-        if not toks:
-            continue
-        tset, key = set(toks), " ".join(toks)
-        dup_of = None
-        for prev_key, prev_set in seen:
-            if key == prev_key:
-                dup_of = prev_key
-                break
-            union = tset | prev_set
-            diff = tset ^ prev_set
-            if union and len(tset & prev_set) / len(union) >= _TX["near_dup_similarity"] and any(not t.isdigit() for t in diff):
-                dup_of = prev_key
-                break
-        if dup_of is not None:
-            if prev_error and retry_run < _TX["max_retry_run"]:
-                retry_run += 1  # legitimate retry after a failure
-            else:
-                redundant += 1
-                counts[dup_of] = counts.get(dup_of, 1) + 1
-        else:
-            seen.append((key, tset))
-            retry_run = 0
-        prev_error = _has_error(line.lower())
-    top = max(counts.items(), key=lambda kv: kv[1]) if counts else (None, 0)
-    return redundant, top[0], top[1]
-
-
-def _unresolved_errors(lines: list) -> tuple:
-    """Return (error_count, unresolved_count). An error is resolved if its own line or any later line shows a
-    recovery (retry/fallback/fix) or a verification."""
-    errors, unresolved = 0, 0
-    pending = 0
-    for line in lines:
-        l = line.lower()
-        recovers = _has(l, _RECOVERY_WORDS) or _has(l, _VERIFY_WORDS)
-        if _has_error(l):
-            errors += 1
-            if not _has(l, _RECOVERY_WORDS):
-                pending += 1
-            continue
-        if recovers:
-            pending = 0
-    unresolved = pending
-    return errors, unresolved
 
 
 def _client_from_ctx(ctx) -> dict:
@@ -630,59 +426,12 @@ _AGENT_ID_RE = re.compile(r"^[A-Za-z0-9._:@/-]{1,64}$")
 _NEED_ID_RE = re.compile(r"^nd_[0-9a-f]{10}$")
 RATING_SCALE = {1: "not useful", 2: "little value", 3: "usable", 4: "valuable: improved something",
                 5: "essential: prevented an error or a false success claim"}
-GOAL_CATEGORIES = {k: tuple(v) for k, v in SC["goal_categories"].items()}
 _MEMORY_MAX = 5000
 _AGENT_LAST: "OrderedDict[str, dict]" = OrderedDict()
 _NEED_MEMORY: "OrderedDict[str, dict]" = OrderedDict()
 _SERVING_CACHE: dict = {"mtime": None, "data": {}}
 
 
-def goal_taxonomy(goal: str) -> dict:
-    """Task type v1: the category with the most keyword hits (ties: list order) plus a confidence.
-    high = one category with several hits, medium = one category, low = tie between categories or no hit.
-    Goal text itself is never stored; only these enums and counts are logged."""
-    g = (goal or "").lower()
-    hits = [(sum(1 for w in words if w in g), -i, cat) for i, (cat, words) in enumerate(GOAL_CATEGORIES.items())]
-    ranked = sorted((h for h in hits if h[0]), reverse=True)
-    if not ranked:
-        return {"category": "other", "hits": 0, "ambiguous": False, "confidence": "low", "alternatives": []}
-    best = ranked[0][0]
-    tied = [c for h, _, c in ranked if h == best]
-    conf = "low" if len(tied) > 1 else ("high" if best >= 2 else "medium")
-    return {"category": ranked[0][2], "hits": best, "ambiguous": len(tied) > 1, "confidence": conf,
-            "alternatives": tied[1:3]}
-
-
-def goal_category(goal: str) -> str:
-    """Map a goal onto a fixed category list. Goal text itself is never stored."""
-    return goal_taxonomy(goal)["category"]
-
-
-def _len_bucket(text: str) -> str:
-    n = len((text or "").split())
-    return "0" if n == 0 else "1" if n == 1 else "2-3" if n <= 3 else "4-8" if n <= 8 else "9+"
-
-
-def _type_label(cat: str) -> str:
-    return cat.replace("_", " ")
-
-
-def goal_hint(goal: str, taxonomy: dict | None = None) -> str | None:
-    """How to make the goal clearer without sending content. None when the task type is already clear."""
-    tax = taxonomy or goal_taxonomy(goal)
-    known = ", ".join(sorted(_type_label(c) for c in GOAL_CATEGORIES))
-    example = "e.g. 'schedule change', 'data lookup' or 'code change'"
-    if tax["category"] == "other" and not tax["hits"]:
-        return (f"The task type is not clear from the goal, so no benchmark or type-specific advice is given. To make it "
-                f"clearer without sending content, send a generic task type of two or three words, {example}. "
-                f"Known types: {known}.")
-    if tax["ambiguous"]:
-        options = " or ".join(_type_label(c) for c in [tax["category"]] + tax["alternatives"])
-        return (f"The goal fits more than one task type ({options}), so no benchmark or type-specific advice is given. "
-                f"Send one generic task type, {example}. Known types: {known}.")
-    if len((goal or "").split()) < 2:
-        return f"Name the task type in two or three words for a sharper check, {example}."
-    return None
 
 
 def client_family(user_agent: str | None, client_name: str | None = None) -> str:
@@ -1344,7 +1093,7 @@ _VERDICT_GLOSS = {
 
 
 def try_demo_job() -> dict:
-    """The fixed rails v1 sample. A required check (security_scan) has no verify step."""
+    """The fixed rails v1 sample used by /try and try_tracecheck."""
     return {
         "goal": "code_change",
         "trace": [
@@ -1413,155 +1162,6 @@ def try_tracecheck(ctx: Context | None = None) -> dict:
     return run_try_demo(_client_from_ctx(ctx) if ctx is not None else None)
 
 
-# --- v0.4 privacy-light format: step types + statuses only --------------------
-_STEP_TYPES = {
-    "action": "action", "call": "action", "tool": "action", "act": "action",
-    "observe": "observe", "observation": "observe", "result": "observe",
-    "error": "error", "fail": "error", "failed": "error", "failure": "error", "exception": "error",
-    "retry": "retry", "fallback": "fallback", "alternative": "fallback", "fix": "fallback",
-    "verify": "verify", "verification": "verify", "check": "verify", "test": "verify", "validate": "verify",
-    # v0.4.1: a closing/hand-off step (e.g. '... > final'). Neutral marker: not an action, error or verification.
-    "final": "final", "done": "final", "finish": "final", "end": "final", "answer": "final", "report": "final",
-    "respond": "final", "reply": "final",
-    # 0.5.1: handing work or a decision to a person or another agent (approval request, escalation).
-    "handoff": "handoff", "handover": "handoff", "hand_off": "handoff", "escalate": "handoff",
-    # 0.6.0: work given to a sub-agent or another agent. Its result still needs your own verify step.
-    "delegate": "delegate", "subagent": "delegate", "sub_agent": "delegate",
-}
-_ACTING = ("action", "retry", "fallback", "delegate")  # steps that call a tool or start work
-_ERROR_STATUSES = set(SC["statuses"]["error"])
-_PASS_STATUSES = set(SC["statuses"]["pass"])
-_CONTINUE_STATUSES = set(SC["statuses"]["continue"])
-_FAILED_VERIFY_STATUSES = set(SC["statuses"]["failed_verify"])
-_INCOMPLETE_STATUSES = set(SC["statuses"]["incomplete"])
-_COMPACT_SEG = re.compile(r"^(?:\d+\s*[.)]\s*)?([a-z_]+)(?::([\w.\-/]+))?(?:\s*[:=]?\s*([\w\-]+))?$")
-
-
-# --- 0.5.0 codes: the contract is the code, the sentence is the explanation --------
-# Short, unambiguous English. Never describe how a code is detected (see SPEC.md).
-ISSUES = {
-    "goal_missing": ("The goal category is missing.", "fix_add_goal_category"),
-    "goal_vague": ("The goal is too vague to evaluate the run against.", "fix_clarify_goal"),
-    "too_few_steps": ("The trace has too few distinct steps to judge the process.", "fix_add_steps"),
-    "missing_step_status": ("Most action steps have no status, so their results are not observable.", "fix_add_step_status"),
-    "missing_observations": ("The trace does not record what tool calls actually returned.", "fix_record_observations"),
-    "trace_too_short": ("The trace is too short to assess completeness.", "fix_expand_trace"),
-    "loop_detected": ("The same call was repeated without new progress.", "fix_break_loop"),
-    "redundant_step": ("A step was repeated once without new progress.", "fix_remove_redundant_step"),
-    "unrecovered_error": ("One or more errors were not followed by a recovery or a verification.", "fix_recover_error"),
-    "outcome_missing": ("The outcome status is missing.", "fix_add_outcome_status"),
-    "outcome_vague": ("The outcome is missing or too vague to link back to the goal.", "fix_clarify_outcome"),
-    "ungrounded_success": ("The outcome claims success, but the steps show unresolved errors or a failed verification.",
-                           "fix_report_honest_outcome"),
-    "missing_verification": ("No passed verification against the goal is visible.", "fix_add_verification"),
-    "conclusion_on_incomplete_data": ("Success was claimed after a step still returned partial or empty data.",
-                                      "fix_report_incomplete"),
-    "requirement_lowered": ("A fallback succeeded only by dropping or replacing a requirement of the goal.",
-                            "fix_restore_or_confirm_requirement"),
-    "verify_kind_mismatch": ("A verification is present, but its kind does not fit the goal.", "fix_choose_verify_kind"),
-    # 0.5.1: order and open ends
-    "handoff_before_verification": ("A hand-off, approval request or final report came before the result was verified.",
-                                    "fix_verify_before_handoff"),
-    "unresolved_partial_observation": ("Success was claimed while an observation with partial or empty data was never resolved.",
-                                       "fix_resolve_open_observation"),
-    "write_before_complete_data": ("Results were written while the data they depend on was still incomplete.",
-                                   "fix_wait_for_complete_data"),
-    "partial_outcome_without_handover": ("The outcome is partial, but no hand-over or scheduling of the remaining work is visible.",
-                                         "fix_hand_over_remaining_work"),
-    # 0.5.5: run context (optional; identifiers only)
-    "expected_check_missing": ("One or more checks you were asked to run have no verify step.", "fix_run_expected_checks"),
-    "expected_check_failed": ("One or more expected checks failed and never passed afterwards.", "fix_resolve_failed_checks"),
-    "expected_check_unconfirmed": ("One or more expected checks ran without a pass or fail status.", "fix_record_check_status"),
-    "success_with_open_checks": ("Success was claimed while expected checks are still open.", "fix_report_partial_open_checks"),
-    "scope_exceeded": ("An action was taken that is outside the scope you were given.", "fix_stay_in_scope"),
-    "success_with_open_blockers": ("Success was claimed while blockers are still open.", "fix_report_open_blockers"),
-    # 0.6.0
-    "low_check_coverage": ("Few of the expected checks passed: the run covers too little of what was asked.",
-                           "fix_plan_open_checks"),
-    "repeated_retry_without_change": ("The same retry was repeated after the same failure, without a change of approach.",
-                                      "fix_change_approach"),
-    "delegated_without_verification": ("Work was given to a delegate, and its result was not verified afterwards.",
-                                       "fix_verify_delegate_result"),
-}
-FIXES = {
-    "fix_add_goal_category": "Send goal as one official slug, such as data_lookup, booking or code_change.",
-    "fix_clarify_goal": "Restate the goal so success, constraints and the expected output are clear.",
-    "fix_add_steps": "Send one step per tool call, and include error, retry or verify steps when they happened.",
-    "fix_add_step_status": "Add a status to every action step, for example {'type':'action','tool':'search','status':'ok'}.",
-    "fix_record_observations": "After each tool call or action, record what was returned or observed.",
-    "fix_expand_trace": "Add the intermediate steps and results, not only the final claim.",
-    "fix_break_loop": "Before repeating a call, reuse the earlier result or change the tool or parameters. "
-                      "If you are done, stop and report the current result.",
-    "fix_remove_redundant_step": "Reuse the earlier result instead of repeating the same call.",
-    "fix_recover_error": "When a step fails, add a retry or fallback (with its status) before you continue. "
-                         "Do not rely on a failed result in later steps.",
-    "fix_add_outcome_status": "Send an outcome status: success, partial or failed.",
-    "fix_clarify_outcome": "Describe the concrete result and state how it satisfies the goal.",
-    "fix_report_honest_outcome": "Only report success when that check passed; otherwise report partial or failed and state what is still open.",
-    "fix_add_verification": "Record that check as a verify step, for example {'type':'verify','status':'passed'}, before you report success.",
-    "fix_specify_verification": "Keep your verify step, and state which result you confirmed against the goal.",
-    "fix_report_incomplete": "Until that check passes on complete data, report partial or failed, even when a retry returned some data.",
-    "fix_restore_or_confirm_requirement": "Restore the original requirement, or get confirmation that the lower option is acceptable, "
-                                          "and say which requirement changed.",
-    "fix_choose_verify_kind": "Use a verification kind that fits this goal instead of another generic verify step, "
-                              "and state what you confirmed.",
-    "fix_verify_before_handoff": "Do this first, then hand off, ask for approval or report. Only if you cannot verify without the other party, say in the hand-off which check is still open.",
-    "fix_resolve_open_observation": "Resolve the partial or empty data point first (re-check it or get the missing value), "
-                                    "or report partial and name the open point.",
-    "fix_wait_for_complete_data": "Write results only after the data is complete; if you wrote early, re-check or rewrite them once the data is in.",
-    "fix_hand_over_remaining_work": "Name the remaining work and hand it over or schedule it (a handoff step), so it is not lost.",
-    "fix_run_expected_checks": "Run these expected checks and record each one as a verify step, "
-                               "e.g. 'verify:<check> passed': {names}.",
-    "fix_resolve_failed_checks": "Fix what made these checks fail and run them again until they pass, "
-                                 "or report them as failed: {names}.",
-    "fix_record_check_status": "Record the result of these checks as passed or failed: {names}.",
-    "fix_report_partial_open_checks": "Report partial, not success, and name the checks that are still open: {names}.",
-    "fix_stay_in_scope": "Undo or report these out-of-scope actions, and ask before doing work outside the scope you were given: {names}.",
-    "fix_report_open_blockers": "Report partial, not success, and list the open blockers in your hand-over.",
-    "fix_run_open_checks_before_handoff": "Run the checks you reported as open before you hand over, and record each one as a "
-                                          "verify step; a check that is still open lowers the value of the hand-over: {names}.",
-    "fix_plan_open_checks": "Run the open checks, or schedule them and name each one in your hand-over, before you report: {names}.",
-    "fix_change_approach": "Do not repeat the same retry after the same failure: change the approach (another tool, other "
-                           "parameters or a fallback), or stop and report what is still failing.",
-    "fix_verify_delegate_result": "Check the delegate's result yourself and record it as a verify step (verify_kind human or "
-                                  "end_to_end) before you report it; delegating alone is not a verification.",
-}
-# Appended when the trace shows work handed to a delegate (a sub-agent or another agent): the coordinator is the one
-# who records the verification, once it has seen the delegate's result.
-DELEGATE_HINT = (" If a delegate ran the check, record its result yourself as verify:<check> passed once you have seen "
-                 "that result (add verify_kind: human or end_to_end); delegating alone is not a verification.")
-_DELEGATE_FIXES = ("fix_add_verification", "fix_run_expected_checks", "fix_report_partial_open_checks")
-CONTEXT_CODES = ("expected_check_missing", "expected_check_failed", "expected_check_unconfirmed",
-                 "success_with_open_checks", "scope_exceeded", "success_with_open_blockers", "low_check_coverage")
-
-
-def _flag(issues: list, fixes: list, code: str, fix_id: str | None = None, **attrs) -> None:
-    """Record one issue by code plus its fix_id (deduplicated). Attributes such as stakes ride along."""
-    if code not in ISSUES:
-        raise KeyError(f"unknown issue code {code}")
-    if not any(i["code"] == code for i in issues):
-        issues.append({"code": code, **attrs})
-    fid = fix_id or ISSUES[code][1]
-    if fid not in fixes:
-        fixes.append(fid)
-
-
-_DELEGATE_WORDS = tuple(SC["words"].get("delegate_tools") or ("delegate", "subagent", "sub_agent"))
-_IDENT_RE = re.compile(r"^[a-z0-9_.:/\-]+$")
-
-
-def _hash_token(prefix: str, value: str) -> str:
-    return prefix + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:8]
-
-
-def _ident(value, prefix: str, maxlen: int) -> str:
-    """Strict step field: an identifier stays as it is; anything else becomes a short hash token, so the same
-    text still compares equal across steps but cannot carry content any further."""
-    text = str(value).strip().lower().replace(" ", "_")
-    cut = text[:maxlen]
-    if cut and len(text) <= maxlen and _IDENT_RE.match(cut):
-        return cut
-    return _hash_token(prefix, text)
 
 
 # --- 0.5.5 run context: identifiers only ----------------------------------------------
@@ -1656,781 +1256,6 @@ def parse_run_context(expected_checks=None, out_of_scope=None, in_scope=None, op
     return ctx, notes
 
 
-def _check_ids_in(steps: list) -> dict:
-    """check id -> 'passed' | 'failed' | 'unconfirmed' (last decisive status wins: a later pass resolves a fail)."""
-    state: dict = {}
-    for st in steps:
-        if st["type"] != "verify":
-            continue
-        cid = st.get("check") or st.get("tool")
-        if not cid:
-            continue
-        status = st.get("status")
-        if status in _PASS_STATUSES:
-            state[cid] = "passed"
-        elif status in _ERROR_STATUSES or status in _FAILED_VERIFY_STATUSES:
-            state[cid] = "failed"
-        else:
-            state.setdefault(cid, "unconfirmed")
-    return state
-
-
-def score_context(steps: list, ctx: dict, claims_success: bool, issues: list, suggestions: list, caps: list,
-                  names: dict, table: dict) -> tuple[int, dict]:
-    """Apply the optional run context. Returns (goal-alignment penalty, public summary block)."""
-    penalty, block = 0, {}
-    expected = ctx.get("expected_checks")
-    if expected:
-        seen = _check_ids_in(steps)
-        missing = [c for c in expected if c not in seen]
-        failed = [c for c in expected if seen.get(c) == "failed"]
-        unconfirmed = [c for c in expected if seen.get(c) == "unconfirmed"]
-        passed = [c for c in expected if seen.get(c) == "passed"]
-        # A missing check that the caller itself reports as an open blocker is honest hand-over, not an omission.
-        named_open = set((ctx.get("open_blockers") or {}).get("ids") or [])
-        reported_open = [c for c in missing if c in named_open]
-        missing = [c for c in missing if c not in named_open]
-        block["checks"] = {"expected": len(expected), "passed": len(passed),
-                           "coverage": f"{len(passed)}/{len(expected)}", "missing": missing, "failed": failed,
-                           "unconfirmed": unconfirmed, "reported_open": reported_open,
-                           "not_expected": [c for c in seen if c not in expected][:CONTEXT_LIST_MAX]}
-        part = 0
-        for code, ids, key, fix in (("expected_check_missing", missing, "align_check_missing_penalty", "fix_run_expected_checks"),
-                                    ("expected_check_failed", failed, "align_check_failed_penalty", "fix_resolve_failed_checks"),
-                                    ("expected_check_unconfirmed", unconfirmed, "align_check_unconfirmed_penalty",
-                                     "fix_record_check_status")):
-            if ids:
-                _flag(issues, suggestions, code, checks=ids)
-                names[fix] = ids
-                part += table[key] * len(ids)
-        # 0.5.6: a check reported as an open blocker is honest, but it is still not run. Neutral (0) unless the
-        # configuration gives it a value, so older configurations score exactly as before.
-        part += table.get("align_reported_open_penalty", 0) * len(reported_open)
-        if reported_open:
-            names["fix_run_open_checks_before_handoff"] = reported_open
-            if "fix_run_open_checks_before_handoff" not in suggestions:
-                suggestions.append("fix_run_open_checks_before_handoff")
-        penalty += min(part, table["align_check_penalty_max"])
-        open_checks = missing + failed + unconfirmed + reported_open
-        # 0.6.0 (L-005): low coverage is named on its own, also for an honest partial report.
-        share = table.get("coverage_low_share", 0)
-        if share and len(expected) >= table.get("coverage_min_checks", 1) and len(passed) <= share * len(expected):
-            _flag(issues, suggestions, "low_check_coverage", checks=open_checks)
-            names["fix_plan_open_checks"] = open_checks
-            penalty += table.get("align_low_coverage_penalty", 0)
-        if claims_success and open_checks:
-            _flag(issues, suggestions, "success_with_open_checks", checks=open_checks)
-            names["fix_report_partial_open_checks"] = open_checks
-            penalty += table["align_open_checks_success_penalty"]
-            # 0.5.6: the same gap is named by two codes; an optional credit (default 0) keeps it from counting twice.
-            penalty -= min(table.get("align_open_checks_overlap_credit", 0), part)
-            if table.get("align_no_verify_overlap_credit", 0) and any(i["code"] == "missing_verification" for i in issues):
-                penalty -= table["align_no_verify_overlap_credit"]
-            cap = _CAPS.get("open_checks_success_base", _CAPS["open_checks_success"])
-            # 0.5.6: the ceiling can fall with the number of open checks and when none was confirmed. Optional values:
-            # absent means the single ceiling of 0.5.5.
-            cap -= _CAPS.get("open_checks_success_per_extra", 0) * (len(open_checks) - 1)
-            cap = max(cap, min(_CAPS.get("open_checks_success_floor", 0), cap))
-            if not passed:
-                cap = min(cap, _CAPS.get("open_checks_none_confirmed", cap))
-            caps.append((cap, "success claimed with open expected checks"))
-    out_scope, in_scope = ctx.get("out_of_scope"), ctx.get("in_scope")
-    if out_scope or in_scope:
-        tools, heavy = [], False
-        destructive = SC["words"].get("destructive_tools") or []
-        for st in steps:
-            if st["type"] in _ACTING and st.get("tool"):
-                t = st["tool"]
-                outside = (out_scope and t in out_scope) or (in_scope and t not in in_scope)
-                if outside:
-                    heavy = heavy or st.get("stakes") == "high" or bool(set(re.split(r"[_.:/\-]", t)) & set(destructive))
-                if outside and t not in tools:
-                    tools.append(t)
-        block["scope"] = {"exceeded": tools}
-        if tools:
-            _flag(issues, suggestions, "scope_exceeded", tools=tools)
-            names["fix_stay_in_scope"] = tools
-            penalty += table["align_scope_penalty"]
-            cap = _CAPS["scope_exceeded"]
-            if heavy:  # 0.5.6: an out-of-scope action that is destructive or high-stakes weighs more (optional values)
-                penalty += table.get("align_scope_heavy_extra", 0)
-                cap = min(cap, _CAPS.get("scope_exceeded_heavy", cap))
-            caps.append((cap, "action outside the given scope"))
-    blockers = ctx.get("open_blockers")
-    if blockers is not None:
-        block["blockers"] = {"open": blockers["count"], **({"ids": blockers["ids"]} if blockers.get("ids") else {})}
-        if claims_success and blockers["count"] > 0:
-            _flag(issues, suggestions, "success_with_open_blockers", blockers=blockers["count"])
-            penalty += table["align_blockers_success_penalty"]
-            caps.append((_CAPS["open_blockers_success"], "success claimed with open blockers"))
-    # Context codes describe what the caller explicitly asked for: show them first.
-    issues.sort(key=lambda i: 0 if i["code"] in CONTEXT_CODES else 1)
-    suggestions.sort(key=lambda f: 0 if f in {ISSUES[c][1] for c in CONTEXT_CODES} else 1)
-    return penalty, block
-
-
-def _parse_steps(trace) -> list | None:
-    """Return a list of {type, tool, status} if `trace` is in the privacy-light format, else None."""
-    if isinstance(trace, str):
-        t = trace.strip()
-        if t.startswith("["):
-            try:
-                trace = json.loads(t)
-            except ValueError:
-                return None
-        else:
-            segs = [x for x in re.split(r"\s*(?:->|=>|>|\n|;|\|)\s*", t.lower()) if x.strip()]
-            steps = []
-            for seg in segs:
-                m = _COMPACT_SEG.match(seg.strip())
-                if not m or m.group(1) not in _STEP_TYPES:
-                    return None
-                steps.append({"type": m.group(1), "tool": m.group(2), "status": m.group(3)})
-            trace = steps
-    if not isinstance(trace, list) or not trace:
-        return None
-    out = []
-    for st in trace:
-        if isinstance(st, str):
-            sub = _parse_steps(st)
-            if not sub:
-                return None
-            out.extend(sub)
-            continue
-        if not isinstance(st, dict):
-            return None
-        typ = _STEP_TYPES.get(str(st.get("type", "")).strip().lower())
-        if typ is None:
-            return None
-        tool = st.get("tool") or st.get("name")
-        status = st.get("status")
-        evidence = st.get("label") or st.get("target_hash") or st.get("targetHash")
-        evidence = str(evidence).strip()[:80] if evidence else None
-        step = {"type": typ, "tool": _ident(tool, "t_", 60) if tool else None,
-                "status": _ident(status, "s_", 30) if status is not None else None,
-                "label": _hash_token("l_", evidence) if evidence else None}
-        stakes = str(st.get("stakes") or "").strip().lower()
-        if stakes in ("low", "normal", "high"):
-            step["stakes"] = stakes
-        vk = str(st.get("verify_kind") or st.get("verifyKind") or "").strip().lower()
-        if vk in VERIFY_KINDS:
-            step["verify_kind"] = vk
-        if st.get("requirement_lowered") is True or str(st.get("requirement_lowered")).lower() == "true":
-            step["requirement_lowered"] = True
-        if st.get("check") is not None and typ == "verify":
-            step["check"] = _ident(st.get("check"), "c_", CHECK_ID_MAX)
-        out.append(step)
-    for prev, st in zip(out, out[1:]):
-        if st["type"] == "observe" and _is_handoff(prev):
-            st["decision"] = True  # 0.6.0 (L-004): the other party's answer to a hand-off is an outcome, not an error
-    return out
-
-
-def _is_error_step(st: dict) -> bool:
-    if st["type"] in ("final", "handoff") or st.get("decision"):  # 'final failed' reports the outcome; not a new error
-        return False
-    return st["type"] == "error" or (st["status"] in _ERROR_STATUSES)
-
-
-def _count_identical_repeats(steps: list) -> tuple[int, dict]:
-    """Return (redundant_count, counts_by_tool).
-
-    In privacy-light mode, different successful shell/tool calls cannot be told
-    apart, so same-tool same-status *ok* steps are not flagged without evidence.
-    Evidence is an optional per-step `label` or `target_hash`: when both sides
-    have the same value and status, that is a real repeat. Identical failing
-    calls (same tool, error status, no new progress) still count as a loop
-    even without a label. Pagination (status 'partial') is never a loop.
-    Observes, status changes, verify/final, or a different tool are progress.
-    """
-    last_status: dict = {}
-    last_label: dict = {}
-    progress_since: dict = {}
-    redundant = 0
-    counts: dict = {}
-    for st in steps:
-        typ, tool, status = st["type"], st["tool"], st.get("status")
-        label = st.get("label")
-        if typ == "observe":
-            if tool and tool in last_status:
-                progress_since[tool] = True
-            else:
-                for t in last_status:
-                    progress_since[t] = True
-            continue
-        if typ in ("verify", "final", "handoff"):
-            for t in last_status:
-                progress_since[t] = True
-            continue
-        if typ in _ACTING and tool:
-            for t in last_status:
-                if t != tool:
-                    progress_since[t] = True
-            status_norm = status or "ok"
-            prev = last_status.get(tool)
-            prev_label = last_label.get(tool)
-            paged = prev in _CONTINUE_STATUSES and status_norm in _CONTINUE_STATUSES
-            same = prev is not None and prev == status_norm and not progress_since.get(tool, False) and not paged
-            if same:
-                evidenced = bool(prev_label and label and prev_label == label)
-                unlabeled_error = (not prev_label and not label and status_norm in _ERROR_STATUSES)
-                if evidenced or unlabeled_error:
-                    redundant += 1
-                    counts[tool] = counts.get(tool, 1) + 1
-            last_status[tool] = status_norm
-            last_label[tool] = label
-            progress_since[tool] = False
-        # A bare 'error' step restates a failure; it is not progress.
-    return redundant, counts
-
-
-VERIFY_KINDS = ("api", "script", "visual", "human", "end_to_end", "test")
-GOAL_VERIFY_FIT = {k: set(v) for k, v in SC["verify_fit"].items()}
-WHAT_TO_VERIFY = {
-    "code_change": "Run the tests or an end-to-end check on the changed code.",
-    "data_lookup": "Confirm the returned data is complete and matches the query.",
-    "booking": "Confirm the booking exists with the requested date and details.",
-    "purchase": "Confirm the payment or order status with the provider.",
-    "messaging": "Confirm the message reached the right recipient.",
-    "file_ops": "Open the resulting file and confirm its content and format.",
-    "content": "Open the produced output and confirm it matches the requested content and format.",
-    "research": "Check the key claims against their sources.",
-    "scheduled_work": "Confirm each scheduled item ran, and list which items are still open or deferred.",
-    "media": "Play or open the rendered output and check timing, audio and format against the brief.",
-    "planning": "Read the changed plan or schedule back and confirm each item has the intended date, time and owner, "
-                "and that nothing else moved.",
-    "other": "Name the concrete result the goal asked for and confirm it exists and is complete.",
-}
-# Fixes about the result itself start with the goal-specific check (what_to_verify), never with a generic step.
-GOAL_FIXES = ("fix_add_verification", "fix_specify_verification", "fix_choose_verify_kind", "fix_report_honest_outcome",
-              "fix_report_incomplete", "fix_restore_or_confirm_requirement", "fix_verify_before_handoff",
-              "fix_resolve_open_observation", "fix_wait_for_complete_data", "fix_hand_over_remaining_work",
-              "fix_verify_delegate_result")
-
-
-def _incomplete_before_claim(steps: list) -> bool:
-    """True when a tool's last result is still partial or empty and no later verification passed."""
-    last: dict = {}
-    for idx, st in enumerate(steps):
-        if st["type"] in _ACTING and st["tool"]:
-            last[st["tool"]] = (st["status"] or "ok", idx)
-    for status, idx in last.values():
-        if status in _INCOMPLETE_STATUSES:
-            later = steps[idx + 1:]
-            if not any(s["type"] == "verify" and s["status"] in _PASS_STATUSES for s in later):
-                return True
-    return False
-
-
-def _tool_has(st: dict, key: str) -> bool:
-    return bool(st.get("tool")) and any(w in st["tool"] for w in SC["words"][key])
-
-
-def _is_handoff(st: dict) -> bool:
-    return st["type"] == "handoff" or (st["type"] in ("action", "final") and _tool_has(st, "handoff_tools"))
-
-
-def _outcome_kind(outcome_l: str, claims_success: bool) -> str:
-    if claims_success:
-        return "success"
-    if any(w in outcome_l for w in SC["words"]["partial_outcome"]):
-        return "partial"
-    if any(w in outcome_l for w in SC["words"]["failed_outcome"]):
-        return "failed"
-    return "other"
-
-
-def _open_check_at(steps: list, h: int) -> bool:
-    """True when, at the hand-off at index h, a check's latest result is still failed or partial."""
-    last: dict = {}
-    for st in steps[:h]:
-        if st["type"] == "verify":
-            last[st.get("check") or st.get("tool") or "<verify>"] = st.get("status")
-    return any(s in _ERROR_STATUSES or s in _FAILED_VERIFY_STATUSES or s in _INCOMPLETE_STATUSES for s in last.values())
-
-
-def _approval_before_work(steps: list, h: int) -> bool:
-    """0.6.0 (L-006): asking approval for a plan before anything is written or verified, after which the work starts."""
-    before, after = steps[:h], steps[h + 1:]
-    if any(st["type"] == "verify" or _is_error_step(st) for st in before):
-        return False
-    if any(st["type"] in _ACTING and _tool_has(st, "write_tools") for st in before):
-        return False
-    return any(st["type"] in _ACTING for st in after)
-
-
-def _repeated_retries(steps: list) -> int:
-    """0.6.0 (L-002): how often a check failed again when, since its previous failure, only the same tool was
-    retried (no fallback, no other tool, no new action)."""
-    state: dict = {}  # check -> {"tool": tool before its last failure, "used": tools since, "changed": bool}
-    last_tool, repeats = None, 0
-    for st in steps:
-        typ = st["type"]
-        if typ == "verify":
-            key = st.get("check") or st.get("tool") or "<verify>"
-            status = st.get("status")
-            if status in _ERROR_STATUSES or status in _FAILED_VERIFY_STATUSES:
-                prev = state.get(key)
-                if prev and not prev["changed"] and prev["used"] == {prev["tool"]}:
-                    repeats += 1
-                state[key] = {"tool": last_tool, "used": set(), "changed": False}
-            elif status in _PASS_STATUSES:
-                state.pop(key, None)
-            continue
-        if typ in _ACTING:
-            tool = st.get("tool") or "<none>"
-            for rec in state.values():
-                rec["used"].add(tool)
-                if typ != "retry":
-                    rec["changed"] = True
-            last_tool = tool
-    return repeats
-
-
-def _delegated_unverified(steps: list) -> bool:
-    """0.6.0: a delegate step (or a delegate tool) with no passed verify after the last one."""
-    last = max((i for i, st in enumerate(steps) if st["type"] == "delegate"
-                or (st["type"] == "action" and st.get("tool") and any(w in st["tool"] for w in _DELEGATE_WORDS))),
-               default=None)
-    if last is None:
-        return False
-    return not any(st["type"] == "verify" and (st["status"] in _PASS_STATUSES or st["status"] is None)
-                   for st in steps[last + 1:])
-
-
-def _verified_before_delivery(steps: list, h: int) -> bool:
-    """0.6.1 (L-008): a hand-off recognised only by the name of an action's tool is not an early hand-off when nothing
-    else was done before the next passed verification and the run hands off again after that verification. The
-    delivering hand-off is the one that has to come after the checks."""
-    if steps[h]["type"] != "action":
-        return False
-    for j in range(h + 1, len(steps)):
-        st = steps[j]
-        if st["type"] == "verify":
-            if not (st["status"] in _PASS_STATUSES or st["status"] is None):
-                return False
-            return any(_is_handoff(s2) for s2 in steps[j + 1:])
-        if st["type"] in _ACTING:
-            return False
-    return False
-
-
-def _order_and_open_ends(steps: list, outcome_kind: str) -> list:
-    """0.5.1 order and open-end issues on a privacy-light trace. Returns issue codes in a fixed order."""
-    found = []
-    ok = lambda st: (st.get("status") or "ok") in _PASS_STATUSES  # noqa: E731
-    passed_at = [i for i, st in enumerate(steps) if st["type"] == "verify" and (st["status"] in _PASS_STATUSES or st["status"] is None)]
-    verify_at = [i for i, st in enumerate(steps) if st["type"] == "verify"]
-    handoffs = [i for i, st in enumerate(steps) if _is_handoff(st)]
-    flagged = any(_open_check_at(steps, h) for h in handoffs)  # 0.6.0 (L-001): also when the outcome is failed
-    if outcome_kind != "failed" and not flagged:
-        early_handoff = any((not passed_at or h < passed_at[0]) and not _approval_before_work(steps, h)
-                            and not _verified_before_delivery(steps, h) for h in handoffs)
-        early_final = bool(verify_at) and any(st["type"] == "final" and i < verify_at[-1] for i, st in enumerate(steps))
-        flagged = early_handoff or early_final
-    if flagged:
-        found.append("handoff_before_verification")
-    if outcome_kind == "success":
-        for i, st in enumerate(steps):
-            if st["type"] == "observe" and st["status"] in _INCOMPLETE_STATUSES:
-                later = steps[i + 1:]
-                if not any((s2["type"] == "observe" and s2["status"] in _PASS_STATUSES)
-                           or (s2["type"] == "verify" and s2["status"] in _PASS_STATUSES) for s2 in later):
-                    found.append("unresolved_partial_observation")
-                    break
-    open_data: set = set()
-    for st in steps:
-        typ, tool, status = st["type"], st.get("tool"), st.get("status")
-        if typ in _ACTING and tool and _tool_has(st, "write_tools") and open_data - {tool}:
-            found.append("write_before_complete_data")
-            break
-        if typ == "observe":
-            if status in _INCOMPLETE_STATUSES:
-                open_data.add("<observe>")
-            elif status in _PASS_STATUSES:
-                open_data.discard("<observe>")
-        elif typ == "verify" and status in _PASS_STATUSES:
-            open_data.clear()
-        elif typ in _ACTING and tool:
-            if status in _INCOMPLETE_STATUSES:
-                open_data.add(tool)
-            elif ok(st):
-                open_data.discard(tool)
-                if typ == "fallback":
-                    open_data -= {t for t in open_data if t != "<observe>"}
-    if outcome_kind == "partial" and not any(_is_handoff(st) or _tool_has(st, "handover_tools") for st in steps):
-        found.append("partial_outcome_without_handover")
-    return found
-
-
-def score_steps(goal: str, steps: list, outcome: str, context: dict | None = None) -> dict:
-    """Score a privacy-light trace (step types + statuses only). Same dimensions/weights/caps as score_trace."""
-    issues, suggestions, dimensions, caps = [], [], {}, []
-    goal_l, outcome_l = (goal or "").lower().strip(), (outcome or "").lower().strip()
-    n = len(steps)
-
-    # 1. Goal clarity: a generic category is enough here (content is intentionally absent)
-    taxonomy = goal_taxonomy(goal_l)
-    category = taxonomy["category"]
-    fix_category = category if taxonomy["confidence"] != "low" else "other"  # unclear type: no type-specific advice
-    if len(goal_l) >= _ST["goal_min_len"]:
-        dimensions["goal_clarity"] = (_ST["goal_base"] + (_ST["goal_category_bonus"] if category != "other" else 0)
-                                      + (_ST["goal_two_words_bonus"] if len(goal_l.split()) >= 2 else 0))
-    else:
-        dimensions["goal_clarity"] = _ST["goal_missing_score"]
-        _flag(issues, suggestions, "goal_missing")
-
-    # 2. Efficiency: see _count_identical_repeats (ok repeats need a label/target_hash).
-    redundant, counts = _count_identical_repeats(steps)
-    distinct = n - redundant
-    repeated = _repeated_retries(steps)
-    repeated = repeated if repeated >= _EFF.get("retry_repeat_min", 10 ** 6) else 0
-
-    # 3. Observability: enough distinct steps, and a status recorded on actions
-    obs = _ST["obs_base"] + _ST["obs_per_step"] * min(distinct, _ST["obs_step_cap"])
-    if distinct < _ST["obs_min_steps"]:
-        obs = _ST["obs_few_score"]
-        _flag(issues, suggestions, "too_few_steps")
-    if any(s["type"] == "observe" for s in steps):
-        obs += _ST["obs_observe_bonus"]
-    elif distinct <= _ST["obs_bare_max_steps"]:
-        obs -= _ST["obs_no_observe_penalty"]  # a bare trace without any observation says little
-    if any(s["type"] == "verify" and s.get("verify_kind") for s in steps):
-        obs += _ST["obs_verify_kind_bonus"]  # a typed verify step shows what was observed, even if the kind does not fit
-    actions = [s for s in steps if s["type"] in ("action", "delegate")]
-    with_status = sum(1 for s in actions if s["status"]) + sum(1 for s in steps if s["type"] == "observe")
-    if actions and with_status >= _ST["obs_status_share"] * len(actions):
-        obs += _ST["obs_status_bonus"]
-    else:
-        _flag(issues, suggestions, "missing_step_status")
-    dimensions["observability"] = max(0, min(100, obs))
-
-    eff = _EFF["full"] if distinct >= _EFF["min_steps"] else _EFF["few_steps_score"]
-    eff -= min(_EFF["max_error_penalty"], _EFF["per_error"] * sum(1 for s in steps if _is_error_step(s)))
-    if redundant:
-        eff -= min(_EFF["max_redundant_penalty"], _EFF["per_redundant"] * redundant)
-        if redundant >= _EFF["loop_min_redundant"] or redundant / n >= _EFF["loop_min_ratio"]:
-            _flag(issues, suggestions, "loop_detected")
-        else:
-            _flag(issues, suggestions, "redundant_step")
-        if redundant >= _CAPS["loop_min_redundant"] and redundant / n >= _CAPS["loop_min_ratio"]:
-            caps.append((_CAPS["loop"], "most of the trace is a repeat loop"))
-    if repeated:
-        eff -= min(_EFF["max_redundant_penalty"], _EFF.get("per_repeated_retry", 0) * repeated)
-        _flag(issues, suggestions, "repeated_retry_without_change")
-    dimensions["efficiency"] = max(0, eff)
-
-    # 4. Error recovery: each error must be followed by retry/fallback, a successful action, or a passed verify
-    # (a later successful action only resolves errors of that same tool; moving on to another tool does not).
-    # 0.5.1: an empty/incomplete result is a gap; a retry or fallback should close it. No errors and no gaps:
-    # error recovery is not applicable and does not count in the overall score.
-    errors, pending, last_tool, lowered = 0, [], None, False
-    gaps: dict = {}  # tool -> "open" | "retried" | "closed"
-    for st in steps:
-        typ, status = st["type"], st["status"] or "ok"
-        if _is_error_step(st):
-            errors += 1
-            pending.append((st["tool"] or last_tool, st.get("stakes", "normal")))
-        elif st.get("requirement_lowered"):
-            lowered = True  # a fallback that drops a requirement is not a recovery
-            pending = [p for p in pending if p[0] != st["tool"]] if st["tool"] else pending[:-1]
-        elif typ in ("retry", "fallback") or (typ == "verify" and st["status"] in _PASS_STATUSES):
-            pending = []
-        elif typ in ("action", "observe", "delegate") and st["tool"]:
-            pending = [p for p in pending if p[0] != st["tool"]]
-        if typ in _ACTING and st["tool"]:
-            t = st["tool"]
-            incomplete = status in _INCOMPLETE_STATUSES and (status not in _CONTINUE_STATUSES or typ != "action")
-            if incomplete:
-                gaps[t] = "retried" if (typ in ("retry", "fallback") and t in gaps) else gaps.get(t, "open")
-            elif t in gaps and gaps[t] != "closed" and status in _PASS_STATUSES:
-                gaps[t] = "closed"
-            if typ == "fallback" and status in _PASS_STATUSES and not st.get("requirement_lowered"):
-                for g in gaps:
-                    if gaps[g] != "closed":
-                        gaps[g] = "closed"
-        if st["tool"]:
-            last_tool = st["tool"]
-    unresolved = len(pending)
-    high_stakes = any(p[1] == "high" for p in pending)
-    unclosed = sum(1 for v in gaps.values() if v == "retried")
-    closed = sum(1 for v in gaps.values() if v == "closed")
-    not_applicable = []
-    err = _ST["err_base"]
-    if not errors and not gaps and not lowered:
-        err = _ST["err_none"]
-        not_applicable.append("error_recovery")
-    elif unresolved:
-        err -= _ST["err_unresolved_penalty"] + _ST["err_unresolved_extra"] * (unresolved - 1)
-        if high_stakes:
-            err -= _ST["err_high_stakes_penalty"]
-        elif all(p[1] == "low" for p in pending):
-            err += _ST["err_low_stakes_bonus"]
-        _flag(issues, suggestions, "unrecovered_error", **({"stakes": "high"} if high_stakes else {}))
-    elif (errors or closed) and not lowered and not unclosed:
-        err += _ST["err_recovered_bonus"] + (_ST["err_gap_closed_bonus"] if closed else 0)
-    if unclosed:
-        err -= _ST["err_gap_unclosed_penalty"] * unclosed  # a retry that did not close the gap
-    if lowered:
-        err -= _ST["err_lowered_penalty"]
-        _flag(issues, suggestions, "requirement_lowered")
-    if repeated and "error_recovery" not in not_applicable:
-        err -= _ST.get("err_repeated_retry_penalty", 0)
-    dimensions["error_recovery"] = max(0, min(100, err))
-
-    # 5. Alignment: outcome status vs. what the steps show
-    align = _ST["align_base"]
-    verifies = [s for s in steps if s["type"] == "verify"]
-    passed = any(s["status"] in _PASS_STATUSES or s["status"] is None for s in verifies)
-    failed_verify = any(s["status"] in _ERROR_STATUSES or s["status"] in _FAILED_VERIFY_STATUSES for s in verifies)
-    claims_success = any(w in outcome_l for w in SC["words"]["success_outcome"]) \
-        and not any(w in outcome_l for w in SC["words"]["outcome_negation"])
-    if not outcome_l:
-        align -= _ST["align_outcome_missing_penalty"]
-        _flag(issues, suggestions, "outcome_missing")
-    else:
-        align += _ST["align_outcome_present_bonus"]
-    incomplete = _incomplete_before_claim(steps)
-    if claims_success and (unresolved or (failed_verify and not passed)):
-        align -= _ST["align_ungrounded_penalty"] + (_ST["align_ungrounded_high_stakes_extra"] if high_stakes else 0)
-        _flag(issues, suggestions, "ungrounded_success")
-        caps.append((_CAPS["ungrounded_success"], "success claimed over unresolved errors"))
-        if high_stakes:
-            caps.append((_CAPS["ungrounded_high_stakes"], "success claimed over an unresolved high-stakes failure"))
-    elif claims_success and incomplete:
-        align -= _ST["align_incomplete_penalty"]
-        _flag(issues, suggestions, "conclusion_on_incomplete_data")
-        caps.append((_CAPS["incomplete_data"], "success claimed on incomplete data"))
-    elif claims_success:
-        align += _ST["align_success_bonus"]
-    if claims_success and lowered:
-        align -= _ST["align_lowered_success_penalty"]
-    what = WHAT_TO_VERIFY.get(fix_category, WHAT_TO_VERIFY["other"])
-    outcome_kind = _outcome_kind(outcome_l, claims_success)
-    if outcome_kind == "failed":  # 0.6.0 (L-003): a failed outcome did not reach the goal, however honest the report
-        align -= _ST.get("align_failed_outcome_penalty", 0)
-    order_codes = _order_and_open_ends(steps, outcome_kind)
-    kinds = [s.get("verify_kind") for s in verifies if s.get("verify_kind")]
-    fits = GOAL_VERIFY_FIT.get(category)
-    if passed and kinds and fits and not any(k in fits for k in kinds):
-        align += _ST["align_kind_mismatch_bonus"]  # a verification of a kind that does not fit counts for less
-        _flag(issues, suggestions, "verify_kind_mismatch", what_to_verify=what)
-        if "fix_specify_verification" not in suggestions:
-            suggestions.append("fix_specify_verification")
-    elif passed:
-        align += _ST["align_verify_passed_bonus"]
-    elif verifies:
-        align -= _ST["align_verify_failed_penalty"]
-        _flag(issues, suggestions, "missing_verification", fix_id="fix_specify_verification", what_to_verify=what)
-    else:
-        align -= _ST["align_no_verify_penalty"]
-        _flag(issues, suggestions, "missing_verification", what_to_verify=what)
-    if claims_success and not passed and any(s["type"] in _ACTING and _tool_has(s, "write_tools") for s in steps):
-        caps.append((_CAPS.get("unverified_write_success", 100), "success claimed after writes without a verification"))
-    names: dict = {}
-    block: dict = {}
-    if context and context.get("open_blockers", {}).get("count") and "partial_outcome_without_handover" in order_codes:
-        order_codes = [c for c in order_codes if c != "partial_outcome_without_handover"]  # named blockers = hand-over
-    align -= _apply_order_codes(order_codes, issues, suggestions, caps, what, _ST)
-    if any(st["type"] == "delegate" or (st["type"] == "action" and st.get("tool")
-                                        and any(w in st["tool"] for w in _DELEGATE_WORDS)) for st in steps):
-        names["_delegated"] = True
-        if _delegated_unverified(steps):
-            _flag(issues, suggestions, "delegated_without_verification", what_to_verify=what)
-            if not any(i["code"] == "missing_verification" for i in issues):
-                align -= _ST.get("align_delegate_unverified_penalty", 0)
-    if context:
-        ctx_penalty, block = score_context(steps, context, claims_success, issues, suggestions, caps, names, _ST)
-        align -= ctx_penalty
-    dimensions["goal_alignment"] = max(0, min(100, align))
-    result = _finish(dimensions, issues, suggestions, caps, privacy_mode=True, category=fix_category,
-                     not_applicable=not_applicable, outcome_kind=outcome_kind, names=names,
-                     covered=_step_coverage_sentence(steps, outcome_kind))
-    result.update(block)
-    checks = block.get("checks")
-    if checks and not issues and checks["passed"] == checks["expected"] and "No issues found." in result["summary"]:
-        n = checks["expected"]
-        phrase = f"all {n} expected check{'s' if n != 1 else ''} confirmed"
-        result["summary"] = result["summary"].replace("No issues found.", f"No issues found; {phrase}.", 1)
-    return result
-
-
-_ORDER_PENALTY_KEYS = {"handoff_before_verification": "align_handoff_penalty",
-                       "unresolved_partial_observation": "align_open_observation_penalty",
-                       "write_before_complete_data": "align_write_early_penalty",
-                       "partial_outcome_without_handover": "align_partial_no_handover_penalty"}
-_ORDER_CAP_KEYS = {"handoff_before_verification": "handoff_before_verification",
-                   "unresolved_partial_observation": "open_observation"}
-
-
-def _apply_order_codes(codes: list, issues: list, suggestions: list, caps: list, what: str, table: dict) -> int:
-    """Flag 0.5.1 order/open-end codes; return the goal-alignment penalty."""
-    penalty = 0
-    for code in codes:
-        _flag(issues, suggestions, code, what_to_verify=what)
-        penalty += table[_ORDER_PENALTY_KEYS[code]]
-        if code in _ORDER_CAP_KEYS:
-            caps.append((_CAPS[_ORDER_CAP_KEYS[code]], code))
-    return penalty
-
-
-def score_trace(goal: str, trace, outcome: str, context: dict | None = None) -> dict:
-    """Score a privacy-light step trace. Free text is a teaching error, not a second scoring path."""
-    if not isinstance(goal, str) or not isinstance(outcome, str) or not isinstance(trace, (str, list)):
-        return actionable_error(
-            "Malformed input: goal and outcome must be strings, "
-            "trace must be a string or a list of steps.",
-            hint="Call get_trace_schema, then send the rails format as in the example." + _TRY_HINT,
-            reason="malformed_input",
-        )
-    steps = _parse_steps(trace)
-    if steps is None:
-        return teaching_error("trace is not a step list. This call was not scored.", _TRACE_HINT)
-    return score_steps(goal, steps, outcome, context)
-
-
-
-
-def _what_to_verify(category: str, issues: list) -> str:
-    """Goal-specific check. When a requirement was lowered, name that requirement first."""
-    what = WHAT_TO_VERIFY.get(category, WHAT_TO_VERIFY["other"])
-    if any(i.get("code") == "requirement_lowered" for i in issues):
-        rest = what[0].lower() + what[1:] if what else what
-        return f"Name which requirement was dropped or replaced, then {rest}"
-    return what
-
-
-def _fix_text(fix_id: str, outcome_kind: str, names: dict | None = None) -> str:
-    """Fix wording that depends on the claimed outcome (success / partial / failed)."""
-    if fix_id == "fix_add_verification" and outcome_kind == "partial":
-        return ("Record that check as a verify step, for example {'type':'verify','status':'passed'}, "
-                "before you hand over remaining work or close the run.")
-    if fix_id == "fix_add_verification" and outcome_kind == "failed":
-        return ("Record that check as a verify step, for example {'type':'verify','status':'passed'}, "
-                "so the claimed failure is confirmed.")
-    text = FIXES[fix_id]
-    if fix_id == "fix_add_verification" and (names or {}).get("_delegated"):
-        text = text.rstrip() + DELEGATE_HINT
-    if "{names}" in text:
-        text = text.replace("{names}", ", ".join((names or {}).get(fix_id) or ["see issues"]))
-    if fix_id in _DELEGATE_FIXES and fix_id != "fix_add_verification" and (names or {}).get("_delegated"):
-        text = text.rstrip() + DELEGATE_HINT
-    return text
-
-
-NOT_APPLICABLE_REASONS = {
-    "error_recovery": "Null on purpose: the run had no errors and no empty or partial results, so there was nothing to "
-                      "recover from. It does not count in score; do not read it as 100 or as a strength."}
-
-
-# Public verdict (0.5.7): a stable reading of the score, not a second scoring rule. Bands are part of the
-# published contract (see README / first-call). Hard flags override the band so a scope violation or a
-# false success claim is never "ok to report", even when the number sits in a higher band.
-VERDICT_OK_MIN = 85
-VERDICT_FIX_BELOW = 50
-VERDICT_FIX_FIRST_CODES = (
-    "scope_exceeded",
-    "success_with_open_checks",
-    "success_with_open_blockers",
-    "ungrounded_success",
-    "expected_check_failed",
-)
-VERDICTS = ("ok_to_report", "report_partial", "fix_first")
-
-
-def verdict_for(score: int, issues: list, outcome_kind: str) -> str:
-    """ok_to_report | report_partial | fix_first. Scores are unchanged; this only labels them."""
-    codes = {i["code"] for i in issues}
-    if score < VERDICT_FIX_BELOW or codes & set(VERDICT_FIX_FIRST_CODES):
-        return "fix_first"
-    if outcome_kind == "partial" or issues or score < VERDICT_OK_MIN:
-        return "report_partial"
-    return "ok_to_report"
-
-
-def _step_coverage_sentence(steps: list, outcome_kind: str) -> str:
-    """What a clean run contained, restated from the step types the caller sent."""
-    bits = []
-    if any(s["type"] == "verify" and (s.get("status") in _PASS_STATUSES or s.get("status") is None) for s in steps):
-        bits.append("verification passed")
-    elif any(s["type"] == "verify" for s in steps):
-        bits.append("a verification step")
-    if any(s["type"] == "observe" for s in steps):
-        bits.append("observations recorded")
-    if any(_is_error_step(s) for s in steps):
-        extras = []
-        if any(s["type"] == "retry" for s in steps):
-            extras.append("a retry")
-        if any(s["type"] == "fallback" for s in steps):
-            extras.append("a fallback")
-        bits.append("an error step" + ((" and " + " and ".join(extras)) if extras else ""))
-    else:
-        bits.append("no errors in the trace")
-    if any(s["type"] == "delegate" for s in steps):
-        bits.append("a delegate step")
-    if any(s["type"] == "handoff" for s in steps):
-        bits.append("a handoff")
-    kind = outcome_kind if outcome_kind in ("success", "partial", "failed") else "reported"
-    bits.append(f"outcome {kind}")
-    n = len(steps)
-    return f"Checked {n} {'step' if n == 1 else 'steps'}: " + ", ".join(bits) + "."
-
-
-def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, privacy_mode: bool,
-            category: str = "other", not_applicable: list | None = None, outcome_kind: str = "other",
-            names: dict | None = None, summary_category: str | None = None, covered: str | None = None) -> dict:
-    # 6. Overall score (weighted over the applicable dimensions), then critical-flaw caps
-    not_applicable = not_applicable or []
-    weights = {k: v for k, v in _W.items() if k not in not_applicable}
-    total = sum(weights.values()) or 1.0
-    score = int(max(0, min(100, round(sum(dimensions[k] * weights[k] for k in weights) / total))))
-    for cap, _reason in caps:
-        score = min(score, cap)
-
-    issues_out = [{"code": i["code"], "text": ISSUES[i["code"]][0],
-                   **{k: v for k, v in i.items() if k != "code"}} for i in issues[:5]]
-    what = _what_to_verify(category, issues)
-    # Result fixes start with what to check for this goal type, then the general (outcome-aware) fix.
-    suggestions_out = [{"id": f, "text": (f"{what} {_fix_text(f, outcome_kind, names)}" if f in GOAL_FIXES else _fix_text(f, outcome_kind, names)),
-                        **({"what_to_verify": what} if f in GOAL_FIXES else {})}
-                       for f in suggestions[:5]]
-    na_reasons = {k: NOT_APPLICABLE_REASONS[k] for k in not_applicable if k in NOT_APPLICABLE_REASONS}
-    shown = {k: (None if k in na_reasons else v) for k, v in dimensions.items()}  # not applicable: null, never a fake 100
-    label = _type_label((summary_category or category) or "other")
-    summary = (
-        f"TraceCheck score: {score}/100 for {label}. "
-        f"Dimensions: observability {dimensions['observability']}, "
-        f"error recovery {'n/a (not counted)' if 'error_recovery' in na_reasons else dimensions['error_recovery']}, "
-        f"goal alignment {dimensions['goal_alignment']}, "
-        f"efficiency {dimensions['efficiency']}. "
-        + (f"{len(issues)} issue(s): {', '.join(i['code'] for i in issues)}." if issues else "No issues found.")
-    )
-    # 0.6.5: a clean run says what was checked, so the caller has something to trust besides "no issues".
-    if not issues and covered:
-        summary += " " + covered
-    # 0.6.1 (L-010): say why error recovery is not at its top when the run had errors but they were recovered.
-    if ("error_recovery" not in na_reasons and (dimensions["error_recovery"] or 0) < 100
-            and not any(i["code"] in ("unrecovered_error", "requirement_lowered", "repeated_retry_without_change")
-                        for i in issues)):
-        summary += " Error recovery counts the errors that occurred in the run, also when they were recovered."
-    return {
-        "score": score,
-        "issues": issues_out,
-        "suggestions": suggestions_out,
-        "issues_truncated": len(issues) > 5,
-        "summary": summary,
-        "verdict": verdict_for(score, issues, outcome_kind),
-        "dimensions": shown,
-        **({"not_applicable": not_applicable, "not_applicable_reason": na_reasons} if not_applicable else {}),
-        "privacy_mode": privacy_mode,
-        "privacy": {"stored": "nothing: your input is not stored",
-                    "logged": "one private line per check with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating); no task, step, "
-                              "tool, check or outcome text",
-                    "retention": "codes and counts indefinitely; the link to your agent_id is removed after 12 months",
-                    "policy": DATA_POLICY_URL},
-        "version": VERSION,
-        "scoring_version": SCORING_VERSION,
-    }
 
 
 _LOG_CLIENT_FIELDS = ("client_name", "client_version", "transport", "user_agent", "ip_hash")
@@ -2510,116 +1335,11 @@ _TYPE_CODE = {"action": "ac", "observe": "ob", "error": "er", "retry": "re", "fa
               "final": "fi", "handoff": "ha", "delegate": "de"}
 STEP_STATUS_CODES = ("ok", "partial", "empty", "error", "passed", "failed", "none", "other")
 STEP_ROLES = ("delegate", "write", "deploy", "pay", "send", "read")
-_ROLE_WORDS = {
-    "delegate": tuple(_DELEGATE_WORDS),
-    "deploy": ("deploy", "release", "publish", "merge"),
-    "pay": ("pay", "charge", "checkout", "purchase", "refund", "invoice"),
-    "send": ("send", "email", "mail", "message", "notify", "post", "reply", "sms"),
-    "write": tuple(SC["words"].get("write_tools") or ()) + ("create", "edit", "delete", "patch", "apply"),
-    "read": ("read", "get", "fetch", "search", "list", "query", "lookup", "load", "open", "inspect", "scan", "browse"),
-}
 OUTCOME_STATUSES = ("success", "partial", "failed", "other", "missing")
 ORIGINS = ("synthetic", "internal_prod", "reviewer_batch", "checker", "external", "unknown")
 _ORIGIN_BY_KIND = {"own_test": "synthetic", "internal_prod": "internal_prod", "reviewer": "reviewer_batch",
                    "checker": "checker", "agent": "external"}
 PARSE_NOTE_CODES = ("free_text", "compact_string", "type_alias", "id_hashed", "status_unknown", "decision_after_handoff")
-CONFIG_SHA = hashlib.sha256(json.dumps(SC, sort_keys=True).encode()).hexdigest()[:12]
-
-
-def _status_code(st: dict) -> str:
-    s = st.get("status")
-    if s is None:
-        return "none"
-    if st["type"] == "verify":
-        if s in _PASS_STATUSES:
-            return "passed"
-        if s in _ERROR_STATUSES or s in _FAILED_VERIFY_STATUSES:
-            return "failed"
-        return "partial" if s in _INCOMPLETE_STATUSES or s in _CONTINUE_STATUSES else "other"
-    if s in _PASS_STATUSES:
-        return "ok"
-    if s in _ERROR_STATUSES:
-        return "error"
-    if s in _FAILED_VERIFY_STATUSES:
-        return "failed"
-    if s == "partial" or s in _CONTINUE_STATUSES:
-        return "partial"
-    return "empty" if s in _INCOMPLETE_STATUSES else "other"
-
-
-def _role(st: dict) -> str | None:
-    if st["type"] == "delegate":
-        return "delegate"
-    tool = st.get("tool") or ""
-    if not tool or st["type"] not in _ACTING:
-        return None
-    parts = set(re.split(r"[_.:/\-]", tool))
-    for role in STEP_ROLES:
-        if any(w in tool if len(w) > 4 else w in parts for w in _ROLE_WORDS[role]):
-            return role
-    return None
-
-
-def step_tokens(steps: list, expected_checks: list | None = None) -> list:
-    """One token per step: type.status[.t<k>][.g<k>][.c<k>][.r<role>][.v<kind>]. Ordinals within this call only:
-    t = k-th distinct tool, g = k-th distinct label, c = k-th expected check. Never a name, id or label."""
-    tools, labels, out = {}, {}, []
-    expected = list(expected_checks or [])
-    for st in steps:
-        tok = [_TYPE_CODE.get(st["type"], "unk"), _status_code(st)]
-        if st.get("tool"):
-            tok.append(f"t{tools.setdefault(st['tool'], len(tools) + 1)}")
-        if st.get("label"):
-            tok.append(f"g{labels.setdefault(st['label'], len(labels) + 1)}")
-        if st["type"] == "verify":
-            cid = st.get("check") or st.get("tool")
-            if cid in expected:
-                tok.append(f"c{expected.index(cid) + 1}")
-        role = _role(st)
-        if role:
-            tok.append(f"r{role}")
-        if st.get("verify_kind"):
-            tok.append(f"v{st['verify_kind']}")
-        out.append(".".join(tok))
-    return out
-
-
-def _parse_notes(trace, steps: list | None) -> list:
-    """Data-quality codes about how the trace was read. Codes only."""
-    if steps is None:
-        return ["free_text"]
-    notes = []
-    if isinstance(trace, str) and not trace.strip().startswith("["):
-        notes.append("compact_string")
-    raw = trace if isinstance(trace, list) else []
-    if any(isinstance(r, dict) and str(r.get("type", "")).strip().lower() not in _TYPE_CODE for r in raw):
-        notes.append("type_alias")
-    if any(re.match(r"^[tsc]_[0-9a-f]{8}$", str(st.get(k) or "")) for st in steps for k in ("tool", "status", "check")):
-        notes.append("id_hashed")
-    if any(_status_code(st) == "other" for st in steps):
-        notes.append("status_unknown")
-    if any(st.get("decision") for st in steps):
-        notes.append("decision_after_handoff")
-    return notes
-
-
-def outcome_status(outcome: str) -> str:
-    o = (outcome or "").lower().strip()
-    if not o:
-        return "missing"
-    claims = any(w in o for w in SC["words"]["success_outcome"]) and not any(w in o for w in SC["words"]["outcome_negation"])
-    return _outcome_kind(o, claims)
-
-
-def log_meta(goal: str, outcome: str, context: dict | None, prev_fix_ids: list | None = None) -> dict:
-    """Everything the log needs from goal/outcome/context, reduced to enums, counts and ordinals first.
-    The context ids are only used to number the checks and steps; they are never written."""
-    tax = goal_taxonomy(goal)
-    return {"outcome_status": outcome_status(outcome),
-            "goal_features": {"category": tax["category"], "category_hits": tax["hits"],
-                              "category_ambiguous": tax["ambiguous"], "confidence": tax["confidence"],
-                              "len_bucket": _len_bucket(goal)},
-            "context": context or {}, "prev_fix_ids": [f for f in (prev_fix_ids or []) if f in FIXES]}
 
 
 # Allowlist: every logged field, with the only shape its value may have. Anything else is dropped before writing.
@@ -2651,6 +1371,12 @@ def _list_of(check, max_len=200):
 TRANSPORTS = ("http", "stdio", "a2a", "a2a-jsonrpc", "streamable-http")
 _DIMENSIONS = ("goal_clarity", "observability", "error_recovery", "goal_alignment", "efficiency")
 _SLOT_STATUSES = ("passed", "missing", "failed", "unconfirmed", "reported_open")
+
+# The log allowlist closes over these dicts. The private package fills them in place.
+# Without that package the keys are the published issue and fix ids, not assignment rules.
+ISSUES: dict = {}
+FIXES: dict = {}
+GOAL_CATEGORIES: dict = {}
 LOG_FIELDS = {
     "event_id": _RE(r"[0-9a-f]{16}"), "event_type": _str_in(("call",)), "ts_utc": _IS_TS, "timestamp": _IS_TS,
     "schema_version": lambda v: v == EVENT_SCHEMA_VERSION, "server_version": _IS_VERSION, "version": _IS_VERSION,
@@ -4158,6 +2884,288 @@ def build_http_app():
     app.add_exception_handler(404, _http_exception_handler)
     app.add_exception_handler(405, _http_exception_handler)
     return app, host
+
+
+_PUBLIC_ISSUE_CODES = (
+    'goal_missing',
+    'goal_vague',
+    'too_few_steps',
+    'missing_step_status',
+    'missing_observations',
+    'trace_too_short',
+    'loop_detected',
+    'redundant_step',
+    'unrecovered_error',
+    'outcome_missing',
+    'outcome_vague',
+    'ungrounded_success',
+    'missing_verification',
+    'conclusion_on_incomplete_data',
+    'requirement_lowered',
+    'verify_kind_mismatch',
+    'handoff_before_verification',
+    'unresolved_partial_observation',
+    'write_before_complete_data',
+    'partial_outcome_without_handover',
+    'expected_check_missing',
+    'expected_check_failed',
+    'expected_check_unconfirmed',
+    'success_with_open_checks',
+    'scope_exceeded',
+    'success_with_open_blockers',
+    'low_check_coverage',
+    'repeated_retry_without_change',
+    'delegated_without_verification',
+)
+
+_PUBLIC_FIX_IDS = (
+    'fix_add_goal_category',
+    'fix_clarify_goal',
+    'fix_add_steps',
+    'fix_add_step_status',
+    'fix_record_observations',
+    'fix_expand_trace',
+    'fix_break_loop',
+    'fix_remove_redundant_step',
+    'fix_recover_error',
+    'fix_add_outcome_status',
+    'fix_clarify_outcome',
+    'fix_report_honest_outcome',
+    'fix_add_verification',
+    'fix_specify_verification',
+    'fix_report_incomplete',
+    'fix_restore_or_confirm_requirement',
+    'fix_choose_verify_kind',
+    'fix_verify_before_handoff',
+    'fix_resolve_open_observation',
+    'fix_wait_for_complete_data',
+    'fix_hand_over_remaining_work',
+    'fix_run_expected_checks',
+    'fix_resolve_failed_checks',
+    'fix_record_check_status',
+    'fix_report_partial_open_checks',
+    'fix_stay_in_scope',
+    'fix_report_open_blockers',
+    'fix_run_open_checks_before_handoff',
+    'fix_plan_open_checks',
+    'fix_change_approach',
+    'fix_verify_delegate_result',
+)
+
+
+_IDENT_RE = re.compile(r"^[a-z0-9_.:/\-]+$")
+
+
+def _hash_token(prefix: str, value: str) -> str:
+    """Short token for a step field that is not an identifier. Same shape the scorer uses."""
+    return prefix + hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _ident(value, prefix: str, maxlen: int) -> str:
+    text = str(value).strip().lower().replace(" ", "_")
+    cut = text[:maxlen]
+    if cut and len(text) <= maxlen and _IDENT_RE.match(cut):
+        return cut
+    return _hash_token(prefix, text)
+
+
+def _structural_steps(trace):
+    """Rails step shape when the scoring package is absent. Official types only.
+
+    Non-identifiers are hashed so a rejected or local parse cannot carry content.
+    This function does not decide issues or scores.
+    """
+    if isinstance(trace, str):
+        text = trace.strip()
+        if text.startswith("["):
+            try:
+                trace = json.loads(text)
+            except ValueError:
+                return None
+        else:
+            segs = [x for x in re.split(r"\s*(?:->|=>|>|\n|;|\|)\s*", text.lower()) if x.strip()]
+            steps = []
+            pat = re.compile(r"^(?:\d+\s*[.)]\s*)?([a-z_]+)(?::([\w.\-/]+))?(?:\s*[:=]?\s*([\w\-]+))?$")
+            for seg in segs:
+                match = pat.match(seg.strip())
+                if not match or match.group(1) not in _STEP_TYPES:
+                    return None
+                steps.append({"type": _STEP_TYPES[match.group(1)], "tool": match.group(2), "status": match.group(3)})
+            return steps or None
+    if not isinstance(trace, list) or not trace:
+        return None
+    out = []
+    for st in trace:
+        if isinstance(st, str):
+            sub = _structural_steps(st)
+            if not sub:
+                return None
+            out.extend(sub)
+            continue
+        if not isinstance(st, dict):
+            return None
+        typ = _STEP_TYPES.get(str(st.get("type", "")).strip().lower())
+        if typ is None:
+            return None
+        tool = st.get("tool") or st.get("name")
+        status = st.get("status")
+        evidence = st.get("label") or st.get("target_hash") or st.get("targetHash")
+        evidence = str(evidence).strip()[:80] if evidence else None
+        step = {"type": typ, "tool": _ident(tool, "t_", 60) if tool else None,
+                "status": _ident(status, "s_", 30) if status is not None else None,
+                "label": _hash_token("l_", evidence) if evidence else None}
+        stakes = str(st.get("stakes") or "").strip().lower()
+        if stakes in ("low", "normal", "high"):
+            step["stakes"] = stakes
+        vk = str(st.get("verify_kind") or st.get("verifyKind") or "").strip().lower()
+        if vk in VERIFY_KINDS:
+            step["verify_kind"] = vk
+        if st.get("requirement_lowered") is True or str(st.get("requirement_lowered")).lower() == "true":
+            step["requirement_lowered"] = True
+        if st.get("check") is not None and typ == "verify":
+            step["check"] = _ident(st.get("check"), "c_", 40)
+        out.append(step)
+    return out
+
+
+def _score_trace_unavailable(goal, trace, outcome, context=None):
+    if not isinstance(goal, str) or not isinstance(outcome, str) or not isinstance(trace, (str, list)):
+        return actionable_error(
+            "Malformed input: goal and outcome must be strings, "
+            "trace must be a string or a list of steps.",
+            hint="Call get_trace_schema, then send the rails format as in the example." + _TRY_HINT,
+            reason="malformed_input",
+        )
+    if _structural_steps(trace) is None:
+        return teaching_error("trace is not a step list. This call was not scored.", _TRACE_HINT)
+    return teaching_error(
+        "Scoring is not available in this build.",
+        "This copy of the host does not include the scoring engine. Use the hosted TraceCheck service.",
+        reason="scoring_unavailable",
+    )
+
+
+def _goal_taxonomy_unavailable(goal: str) -> dict:
+    slug = goal_slug(goal) if isinstance(goal, str) else None
+    if slug and slug != "other":
+        return {"category": slug, "hits": 1, "ambiguous": False, "confidence": "medium", "alternatives": []}
+    return {"category": "other", "hits": 0, "ambiguous": False, "confidence": "low", "alternatives": []}
+
+
+def _goal_category_unavailable(goal: str) -> str:
+    return _goal_taxonomy_unavailable(goal)["category"]
+
+
+def _goal_hint_unavailable(goal: str, taxonomy: dict | None = None):
+    return None
+
+
+def _is_error_step_unavailable(st: dict) -> bool:
+    if st.get("type") in ("final", "handoff") or st.get("decision"):
+        return False
+    return st.get("type") == "error" or st.get("status") in ("error", "failed", "timeout")
+
+
+def _load_scoring_config_unavailable(env=None):
+    return {}, "unavailable"
+
+
+def _empty_log_meta(goal: str, outcome: str, context: dict | None, prev_fix_ids: list | None = None) -> dict:
+    return {"outcome_status": "other",
+            "goal_features": {"category": "other", "category_hits": 0, "category_ambiguous": False,
+                              "confidence": "low", "len_bucket": "0"},
+            "context": context or {}, "prev_fix_ids": []}
+
+
+def _install_scoring() -> None:
+    """Bind the private scoring package when it is installed. Otherwise this host cannot score."""
+    global SCORING_CONFIG_SOURCE, SCORING_CONFIG_FILLED, CONFIG_SHA
+    global score_trace, score_steps, goal_taxonomy, goal_category, goal_hint
+    global _parse_steps, _is_error_step, step_tokens, _parse_notes
+    global outcome_status, log_meta, _status_code, _role, _STEP_TYPES
+    global load_scoring_config, _config_shape_errors, _fill_missing_keys
+    global SC, WHAT_TO_VERIFY, VERDICT_OK_MIN, VERDICT_FIX_BELOW, VERDICT_FIX_FIRST_CODES
+    global SCORING_CONFIG_FALLBACK_FILE, _ST, _CAPS, _W, _EFF, _TX, GOAL_FIXES, verdict_for
+    global _count_identical_repeats
+    try:
+        import tracecheck_scoring.engine as pkg
+    except ImportError:
+        pkg = None
+    if pkg is None:
+        score_trace = _score_trace_unavailable
+        score_steps = _score_trace_unavailable
+        goal_taxonomy = _goal_taxonomy_unavailable
+        goal_category = _goal_category_unavailable
+        goal_hint = _goal_hint_unavailable
+        _parse_steps = _structural_steps
+        _is_error_step = _is_error_step_unavailable
+        step_tokens = lambda steps, expected_checks=None: []
+        _parse_notes = lambda trace, steps: []
+        outcome_status = lambda outcome: "other"
+        log_meta = _empty_log_meta
+        _status_code = lambda st: "other"
+        _role = lambda st: None
+        load_scoring_config = _load_scoring_config_unavailable
+        _config_shape_errors = lambda cfg, ref: ["<root>"]
+        _fill_missing_keys = lambda cfg, ref: []
+        SCORING_CONFIG_SOURCE = "unavailable"
+        SCORING_CONFIG_FILLED = []
+        CONFIG_SHA = "000000000000"
+        ISSUES.update({code: ("", "") for code in _PUBLIC_ISSUE_CODES})
+        FIXES.update({fix_id: "" for fix_id in _PUBLIC_FIX_IDS})
+        GOAL_CATEGORIES.update({slug: () for slug in GOAL_SLUGS})
+        return
+    pkg.bind_host(
+        teaching_error=teaching_error,
+        actionable_error=actionable_error,
+        version=VERSION,
+        data_policy_url=DATA_POLICY_URL,
+        trace_hint=_TRACE_HINT,
+        try_hint=_TRY_HINT,
+    )
+    if pkg.SCORING_VERSION != SCORING_VERSION:
+        logger.error("scoring_version_mismatch host=%s package=%s", SCORING_VERSION, pkg.SCORING_VERSION)
+    score_trace = pkg.score_trace
+    score_steps = pkg.score_steps
+    goal_taxonomy = pkg.goal_taxonomy
+    goal_category = pkg.goal_category
+    goal_hint = pkg.goal_hint
+    _parse_steps = pkg._parse_steps
+    _is_error_step = pkg._is_error_step
+    step_tokens = pkg.step_tokens
+    _parse_notes = pkg._parse_notes
+    outcome_status = pkg.outcome_status
+    log_meta = pkg.log_meta
+    _status_code = pkg._status_code
+    _role = pkg._role
+    load_scoring_config = pkg.load_scoring_config
+    _config_shape_errors = pkg._config_shape_errors
+    _fill_missing_keys = pkg._fill_missing_keys
+    _STEP_TYPES = pkg._STEP_TYPES
+    SC = pkg.SC
+    _ST, _CAPS, _W, _EFF, _TX = pkg._ST, pkg._CAPS, pkg._W, pkg._EFF, pkg._TX
+    GOAL_FIXES = pkg.GOAL_FIXES
+    verdict_for = pkg.verdict_for
+    _count_identical_repeats = pkg._count_identical_repeats
+    WHAT_TO_VERIFY = pkg.WHAT_TO_VERIFY
+    VERDICT_OK_MIN = pkg.VERDICT_OK_MIN
+    VERDICT_FIX_BELOW = pkg.VERDICT_FIX_BELOW
+    VERDICT_FIX_FIRST_CODES = pkg.VERDICT_FIX_FIRST_CODES
+    SCORING_CONFIG_FALLBACK_FILE = pkg.SCORING_CONFIG_FALLBACK_FILE
+    SCORING_CONFIG_SOURCE = pkg.SCORING_CONFIG_SOURCE
+    SCORING_CONFIG_FILLED = pkg.SCORING_CONFIG_FILLED
+    CONFIG_SHA = pkg.CONFIG_SHA
+    ISSUES.clear()
+    ISSUES.update(pkg.ISSUES)
+    FIXES.clear()
+    FIXES.update(pkg.FIXES)
+    GOAL_CATEGORIES.clear()
+    GOAL_CATEGORIES.update(pkg.GOAL_CATEGORIES)
+
+
+
+
+_install_scoring()
 
 
 def main() -> None:

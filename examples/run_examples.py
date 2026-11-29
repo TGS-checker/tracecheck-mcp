@@ -14,6 +14,8 @@ for f in sorted(here.glob("*.json")):
     r = evaluate_trace(ex["goal"], ex["trace"], ex["outcome"], ex.get("agent_name", "unknown"),
                        expected_checks=ex.get("expected_checks"), open_blockers=ex.get("open_blockers"),
                        out_of_scope=ex.get("out_of_scope"), goal_other=ex.get("goal_other"))
+    if r.get("reason") == "scoring_unavailable":
+        raise SystemExit("The private scoring package is not installed, so this host cannot score. See docs/hosting.md.")
     print(f"{f.name:36s} score={r.get('score')}  error={r.get('error')}")
     for i in r.get("issues") or []:
         print(f"    - {i['code']}")

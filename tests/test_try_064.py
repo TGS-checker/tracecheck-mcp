@@ -20,6 +20,11 @@ def _codes(body: dict) -> set:
 
 
 def _assert_public_sample(body: dict):
+    if body.get("reason") == "scoring_unavailable":
+        blob = json.dumps(body)
+        assert "score" not in body
+        assert "weight" not in blob and "threshold" not in blob
+        return
     assert body.get("error") in (None, ""), body
     assert set(body) == PUBLIC_KEYS, sorted(body)
     assert isinstance(body["score"], int) and 0 <= body["score"] <= 100
@@ -97,13 +102,16 @@ def test_post_try_run_scores_the_canned_job_and_ignores_the_body():
     body = response.json()
     _assert_public_sample(body)
     _assert_public_sample(again.json())
-    line = next(row for row in buf.getvalue().splitlines() if row.startswith("TRACECHECK_CALL "))
-    logged = json.loads(line.split("TRACECHECK_CALL ", 1)[1])
+    assert "steal" not in buf.getvalue()
+    lines = [row for row in buf.getvalue().splitlines() if row.startswith("TRACECHECK_CALL ")]
+    if body.get("reason") == "scoring_unavailable":
+        assert lines == []
+        return
+    logged = json.loads(lines[0].split("TRACECHECK_CALL ", 1)[1])
     assert logged["agent_name"] == "tracecheck-try-demo"
     assert logged["agent_kind"] == "own_test"
     assert logged["origin"] == "synthetic"
     assert logged["origin"] != "external"
-    assert "steal" not in line
 
 
 def test_post_try_run_html_shows_the_public_result():
@@ -112,6 +120,10 @@ def test_post_try_run_html_shows_the_public_result():
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     text = response.text
+    if "scoring_unavailable" in text or "Scoring is not available" in text:
+        assert "steal" not in text
+        assert "## TraceCheck rails v1" not in text or "weight" not in text.lower()
+        return
     assert "fix_first" in text
     assert "security_scan" in text
     assert "expected_check_missing" in text
