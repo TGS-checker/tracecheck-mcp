@@ -60,7 +60,7 @@ A free-text trace is also accepted, but not recommended. Input may be in any lan
 | `checks` | Only with `expected_checks` (0.5.5): `{expected, passed, coverage "n/m", missing[], failed[], unconfirmed[], reported_open[], not_expected[]}`. A failed check that passed later counts as passed. A missing check that you also list in `open_blockers` is `reported_open`. |
 | `scope` | Only with `out_of_scope` or `in_scope` (0.5.5): `{exceeded[]}` (tool ids of action, retry or fallback steps outside your scope). |
 | `blockers` | Only with `open_blockers` (0.5.5): `{open, ids?}`. |
-| `privacy` | `{stored, logged, retention, policy}`: your input is not stored; per check one private log line with codes and counts only; retention; a link to the data policy. Since 0.5.4 (`retention` since 0.6.0). |
+| `privacy` | `{stored, logged, retention, policy}`: your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating); retention; a link to the data policy. Since 0.5.4 (`retention` since 0.6.0). |
 | `task_type` | Since 0.6.0. `{category, confidence}`: the task type read from your goal (`confidence` `high`, `medium` or `low`). At `low` the category is `other`: no benchmark and no type-specific advice are given. |
 | `goal_hint` | Since 0.6.0, only when the task type is unclear or the goal is one word: how to make the goal clearer without sending content. |
 
@@ -174,7 +174,7 @@ Limits: 200 steps, 20000 trace characters, 500 characters for goal and outcome, 
 ## 6. Privacy
 
 - Your input is not stored. No goal, step, tool, check or outcome text is logged. No personal data, no raw IP addresses.
-- Logged per call (one private line, see the [data policy](docs/data-policy.md)): the task type from a fixed list, step types with their status and sequence numbers within that call, the claimed outcome status, scores, the verdict, issue codes, fix ids, a coarse client family, and a pseudonymous `agent_id` (a hash). Retention: codes and counts indefinitely; the link to the `agent_id` is removed after 12 months.
+- Logged per call (one private line, see the [data policy](docs/data-policy.md)): the task type from a fixed list, step types with their status and sequence numbers within that call, a coarse role per step (such as reading, writing, sending, paying, deploying or delegating), the claimed outcome status, scores, the verdict, issue codes, fix ids, a coarse client family, and a pseudonymous `agent_id` (a hash). Retention: codes and counts indefinitely; the link to the `agent_id` is removed after 12 months.
 - An IP-based fallback id is only used when the operator sets a secret salt; even then only a salted hash is kept.
 - Benchmarks and fix rankings shown to agents are aggregated, exclude test and reviewer traffic, and are only shown above a minimum `n`.
 

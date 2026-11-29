@@ -7,7 +7,7 @@ This page says exactly what the hosted service (`https://tracecheck-mcp.onrender
 
 - You send a goal category, step types with optional identifiers and statuses, and an outcome status.
 - **Your input is not stored.** No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text. There is no user account.
-- **Logged: codes and counts only.** For each check we privately keep one log line with the fields listed below. We use these lines only to improve the checks and never share or sell them.
+- **Logged: codes and counts only.** For each check we privately keep one log line with the fields listed below. Per step we also keep a coarse role, such as reading, writing, sending, paying, deploying or delegating. We use these lines only to improve the checks and never share or sell them.
 - **Retention:** codes and counts are kept indefinitely; the link to your `agent_id` is removed after 12 months.
 - A step can only carry identifiers. In `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring, and labels are always reduced to a hash. Other fields are ignored.
 - Free-text traces are accepted for compatibility, are scored in memory and are not logged. Prefer step types.

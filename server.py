@@ -264,7 +264,7 @@ mcp = MCPServer(
         "Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification "
         "and tells you what still needs to be confirmed. No content needed: send step types only. Optional previous_rating (1-5) "
         "and previous_need_id on a later call say how useful the last check was. Free, no API key. Discoverable via MCP and A2A. "
-        "Your input is not stored. No content reaches TraceCheck; per check one private log line with codes and counts only (see the data policy)."
+        "Your input is not stored. No content reaches TraceCheck; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy."
     ),
     version=VERSION,
 )
@@ -283,7 +283,7 @@ Optional: previous_rating (1-5) and previous_need_id - how useful was your last 
 
 WHEN TO CALL: after you finish or give up on a multi-step tool task, before reporting "done", or after a failure you want to learn from. Free, no API key. Call get_trace_schema first if you are unsure of the format.
 
-RETURNS: score, verdict, issues (with code), suggestions (with fix_id), summary, need_id, task_type, goal_hint?, benchmark, progress?, checks?, scope?, blockers?, scoring_version. Apply the fixes and evaluate again. Your input is not stored. No content reaches TraceCheck: no task, step, tool, check or outcome text. Per check one private log line with codes and counts only (data policy).
+RETURNS: score, verdict, issues (with code), suggestions (with fix_id), summary, need_id, task_type, goal_hint?, benchmark, progress?, checks?, scope?, blockers?, scoring_version. Apply the fixes and evaluate again. Your input is not stored. No content reaches TraceCheck: no task, step, tool, check or outcome text. Per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy.
 """
 
 _PRIVACY_LIGHT_EXAMPLE = {
@@ -341,7 +341,7 @@ TRACE_SCHEMA = {
     "example_call": _PRIVACY_LIGHT_EXAMPLE,  # default, shown first: privacy-light, no content
     "example_compact_trace": _PRIVACY_LIGHT_COMPACT,
     "privacy_light_format": {
-        "note": "Default and recommended. No content needed: send step types only. Your input is not stored; per check one private log line with codes and counts only (see the data policy).",
+        "note": "Default and recommended. No content needed: send step types only. Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy.",
         "goal": "a generic category, e.g. 'data lookup', 'booking', 'code change'",
         "trace": "list of steps {type, tool?, status?, label? or target_hash?} OR compact string 'type[:tool] [status] > ...'. "
                  "Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. Statuses: ok, partial, empty, error/failed, passed. "
@@ -2002,8 +2002,8 @@ def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, priva
         **({"not_applicable": not_applicable, "not_applicable_reason": na_reasons} if not_applicable else {}),
         "privacy_mode": privacy_mode,
         "privacy": {"stored": "nothing: your input is not stored",
-                    "logged": "one private line per check with codes and counts only; no task, step, tool, check or "
-                              "outcome text",
+                    "logged": "one private line per check with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating); no task, step, "
+                              "tool, check or outcome text",
                     "retention": "codes and counts indefinitely; the link to your agent_id is removed after 12 months",
                     "policy": DATA_POLICY_URL},
         "version": VERSION,
@@ -2788,7 +2788,7 @@ async def root(request: Request):
                        "Scores an agent's execution trace 0-100 for reliability and returns issue codes, concrete fixes, "
                        "progress across runs and a benchmark, plus loop detection, error handling and missing-verification flags. "
                        "Deterministic, offline, free, no API key. Discoverable via MCP and A2A. "
-                       "No content needed: send step types only. Your input is not stored; per check one private log line with codes and counts only.",
+                       "No content needed: send step types only. Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).",
         "use_cases": list(LIVE_USE_CASES.values()),
         "tools": ["evaluate_trace", "get_trace_schema"],
         "links": {
@@ -2917,7 +2917,7 @@ A2A_HELP = ("TraceCheck scores agent execution traces. Send one message part "
             "(or the same object as JSON text). trace = chronological steps, one per line, with what each tool "
             "returned, errors with their recovery, and a final 'Verified:' line. No content needed: send step "
             "types only, e.g. {\"goal\": \"data lookup\", \"trace\": \"action:search ok > error > retry > verify passed\", "
-            "\"outcome\": \"success\"}. Your input is not stored; per check one private log line with codes and counts only.")
+            "\"outcome\": \"success\"}. Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).")
 
 
 def _a2a_help_parts() -> list:
