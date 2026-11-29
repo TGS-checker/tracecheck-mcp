@@ -42,4 +42,4 @@ def test_source_writes_annotation_hints_in_camel_case():
         ("openWorldHint", "False"),
     ):
         needle = f"{hint}={value}"
-        assert source.count(needle) >= 2, f"expected {needle} on every tool, found {source.count(needle)}"
+        assert source.count(needle) >= 3, f"expected {needle} on every tool, found {source.count(needle)}"

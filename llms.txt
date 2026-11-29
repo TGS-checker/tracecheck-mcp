@@ -4,6 +4,7 @@
 
 ## When to call TraceCheck
 
+- To try TraceCheck immediately, call `try_tracecheck`. No trace needed. You get a real score and a verdict. People: open /try and press the button. A page load does not run a check.
 - You finished (or gave up on) a multi-step task that used tools and want an independent reliability score.
 - Before reporting "done": verify my run, evaluate my trace.
 - After a failure or a messy retry: error handling and loop detection.
@@ -36,7 +37,8 @@ Example: {"goal": "data lookup", "trace": "action:search ok > error > retry ok >
 
 ## Endpoints
 
-- MCP (streamable HTTP, no auth): https://tracecheck-mcp.onrender.com/mcp - tools `evaluate_trace`, `get_trace_schema`
+- MCP (streamable HTTP, no auth): https://tracecheck-mcp.onrender.com/mcp - tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck`
+- Try a sample check (nothing runs until you press the button): https://tracecheck-mcp.onrender.com/try
 - A2A agent card: https://tracecheck-mcp.onrender.com/.well-known/agent-card.json
 - A2A JSON-RPC `message/send`: POST https://tracecheck-mcp.onrender.com/a2a
 - A2A HTTP+JSON: POST https://tracecheck-mcp.onrender.com/a2a/message:send
