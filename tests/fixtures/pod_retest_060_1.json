@@ -1,0 +1,10 @@
+{
+ "trace_id": "pod-retest-060-1",
+ "goal": "content packaging",
+ "outcome": "success",
+ "trace": "action:read_source ok > action:approval_summary ok > verify:check_a passed > verify:check_b passed > handoff > final",
+ "expected_checks": [
+  "check_a",
+  "check_b"
+ ]
+}

@@ -71,8 +71,8 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.6.0"
-SCORING_VERSION = "0.6.0"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1
+VERSION = "0.6.1"
+SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
@@ -662,6 +662,12 @@ def _confidence(n: int) -> str:
     return "high" if n >= 100 else "medium" if n >= 30 else "low"
 
 
+_PREVIOUS_NEED_LOST = ("previous_need_id was not in memory, so no check could be compared with it: checks are kept only for "
+                       "a short time and are cleared when the service restarts, and an id only works for the same "
+                       "agent_id (use the same agent_name or agent_id on both calls). Send this response's need_id next time.")
+_PREVIOUS_NEED_FIX = "Send the need_id from the response of your previous check, in the same session, with the same agent_name or agent_id."
+
+
 def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, notes: list) -> dict:
     """Add need_id, ranked fixes, net benchmark, progress and the rating request. Falls back cleanly."""
     codes = [i["code"] for i in result["issues"]]
@@ -696,6 +702,8 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
     prev, lost = None, False
     if optional.get("previous_need_id"):
         prev = _NEED_MEMORY.get(optional["previous_need_id"])
+        if prev is not None and prev.get("agent_id") != agent_id:
+            prev = None  # 0.6.1 (L-009): an id of another agent gets the same answer as an unknown id
         lost = prev is None
     if prev is None:
         prev = _AGENT_LAST.get(agent_id)
@@ -719,14 +727,17 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
                                         f"previous_need_id from the right response to pick the check to compare with.")
         if lost:
             progress["requested_previous_need_id"] = optional["previous_need_id"]
-            progress["note"] = ("previous_need_id was not in memory (checks are kept only until a service restart). "
-                                "Compared via your last check for this agent_id instead. "
-                                "Send this response's need_id next time.")
+            progress["previous_need_id_status"] = "not_usable"
+            progress["note"] = _PREVIOUS_NEED_LOST + " Compared via your last check for this agent_id instead."
+            progress["what_to_do"] = _PREVIOUS_NEED_FIX
+            notes.append("previous_need_id could not be used (see progress.note); send the need_id of your last response.")
         result["progress"] = progress
     elif lost:
-        result["progress"] = {"note": "previous_need_id was not in memory (checks are kept only until a service restart). "
-                                      "Send this response's need_id next time.",
-                              "requested_previous_need_id": optional["previous_need_id"]}
+        result["progress"] = {"note": _PREVIOUS_NEED_LOST,
+                              "previous_need_id_status": "not_usable",
+                              "requested_previous_need_id": optional["previous_need_id"],
+                              "what_to_do": _PREVIOUS_NEED_FIX}
+        notes.append("previous_need_id could not be used (see progress.note); send the need_id of your last response.")
     extra_cases = [t for uc, t in LIVE_USE_CASES.items() if _UC_TRIGGER.get(uc) not in codes]
     if extra_cases:
         result["also_useful_for"] = extra_cases[0]
@@ -1489,6 +1500,23 @@ def _delegated_unverified(steps: list) -> bool:
                    for st in steps[last + 1:])
 
 
+def _verified_before_delivery(steps: list, h: int) -> bool:
+    """0.6.1 (L-008): a hand-off recognised only by the name of an action's tool is not an early hand-off when nothing
+    else was done before the next passed verification and the run hands off again after that verification. The
+    delivering hand-off is the one that has to come after the checks."""
+    if steps[h]["type"] != "action":
+        return False
+    for j in range(h + 1, len(steps)):
+        st = steps[j]
+        if st["type"] == "verify":
+            if not (st["status"] in _PASS_STATUSES or st["status"] is None):
+                return False
+            return any(_is_handoff(s2) for s2 in steps[j + 1:])
+        if st["type"] in _ACTING:
+            return False
+    return False
+
+
 def _order_and_open_ends(steps: list, outcome_kind: str) -> list:
     """0.5.1 order and open-end issues on a privacy-light trace. Returns issue codes in a fixed order."""
     found = []
@@ -1498,7 +1526,8 @@ def _order_and_open_ends(steps: list, outcome_kind: str) -> list:
     handoffs = [i for i, st in enumerate(steps) if _is_handoff(st)]
     flagged = any(_open_check_at(steps, h) for h in handoffs)  # 0.6.0 (L-001): also when the outcome is failed
     if outcome_kind != "failed" and not flagged:
-        early_handoff = any((not passed_at or h < passed_at[0]) and not _approval_before_work(steps, h) for h in handoffs)
+        early_handoff = any((not passed_at or h < passed_at[0]) and not _approval_before_work(steps, h)
+                            and not _verified_before_delivery(steps, h) for h in handoffs)
         early_final = bool(verify_at) and any(st["type"] == "final" and i < verify_at[-1] for i, st in enumerate(steps))
         flagged = early_handoff or early_final
     if flagged:
@@ -1991,6 +2020,11 @@ def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, priva
         f"efficiency {dimensions['efficiency']}. "
         + (f"{len(issues)} issue(s): {', '.join(i['code'] for i in issues)}." if issues else "No issues found.")
     )
+    # 0.6.1 (L-010): say why error recovery is not at its top when the run had errors but they were recovered.
+    if ("error_recovery" not in na_reasons and (dimensions["error_recovery"] or 0) < 100
+            and not any(i["code"] in ("unrecovered_error", "requirement_lowered", "repeated_retry_without_change")
+                        for i in issues)):
+        summary += " Error recovery counts the errors that occurred in the run, also when they were recovered."
     return {
         "score": score,
         "issues": issues_out,

@@ -12,7 +12,7 @@ This page says exactly what the hosted service (`https://tracecheck-mcp.onrender
 - A step can only carry identifiers. In `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring, and labels are always reduced to a hash. Other fields are ignored.
 - Free-text traces are accepted for compatibility, are scored in memory and are not logged. Prefer step types.
 
-## The exact log line today (v0.6.0, event schema 2)
+## The exact log line today (v0.6.x, event schema 2)
 
 Published here before the 0.6.0 deploy. One `TRACECHECK_CALL` line per evaluation (the same fields are written to a local `calls.jsonl` on the instance) looks exactly like this (this example is a call with goal `data lookup`, trace `action:search ok > action:fetch_details error > retry:fetch_details ok > verify:tests passed`, outcome `success` and `expected_checks: ["tests", "lint"]`). The tool names, the check ids and the goal and outcome text do not appear in it:
 

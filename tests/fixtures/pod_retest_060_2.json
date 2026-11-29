@@ -1,0 +1,11 @@
+{
+ "trace_id": "pod-retest-060-2",
+ "goal": "schedule change",
+ "outcome": "success",
+ "trace": "action:read_calendar ok > action:read_events ok > verify:check_a passed > action:read_slots ok > verify:check_b passed > action:read_owner ok > verify:check_c passed > final",
+ "expected_checks": [
+  "check_a",
+  "check_b",
+  "check_c"
+ ]
+}
