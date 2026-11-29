@@ -19,7 +19,8 @@ SIX = ["tests", "lint", "build", "docs", "accessibility", "security_scan"]
 
 
 def _eval(agent, previous=None, goal="data lookup"):
-    return server.evaluate_trace(goal, TRACE, "success", agent_id=agent, previous_need_id=previous)
+    return server.evaluate_trace(goal, TRACE, "success", expected_checks=["reviewed"],
+                                 agent_id=agent, previous_need_id=previous)
 
 
 def _unusable(result):
@@ -155,7 +156,8 @@ def test_a2a_rate_limit_text_part_is_not_empty(tmp_path, monkeypatch):
     app, _ = server.build_http_app()
     client = TestClient(app)
     body = {"message": {"role": "ROLE_USER", "messageId": "1", "parts": [{"data": {
-        "goal": "data lookup", "trace": TRACE, "outcome": "success", "agent_id": "p063-a2a-rate"}}]}}
+        "goal": "data lookup", "trace": TRACE, "outcome": "success",
+        "expected_checks": ["reviewed"], "agent_id": "p063-a2a-rate"}}]}}
     assert client.post("/a2a/message:send", json=body).status_code == 200
     response = client.post("/a2a/message:send", json=body)
     assert response.status_code == 200 and response.content
@@ -171,7 +173,8 @@ def test_mcp_rate_limit_content_is_not_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
     monkeypatch.setattr(server, "RATE_LIMIT_PER_MIN", 1)
     server._RATE.clear()
-    arguments = {"goal": "data lookup", "trace": TRACE, "outcome": "success", "agent_id": "p063-mcp-rate"}
+    arguments = {"goal": "data lookup", "trace": TRACE, "outcome": "success",
+                 "expected_checks": ["reviewed"], "agent_id": "p063-mcp-rate"}
     with TestClient(server.build_http_app()[0]) as client:
         headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
                    "MCP-Protocol-Version": "2025-06-18"}

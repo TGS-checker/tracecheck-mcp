@@ -11,9 +11,9 @@
 
 Also listed in: [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-tgs-checker-tracecheck-mcp-68917ff5) · [awesome-a2a](https://github.com/ai-boost/awesome-a2a)
 
-**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send your goal, steps and claimed outcome and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.6.5.
+**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send rails v1 and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.7.0.
 
-**No content needed: send step types only.** TraceCheck scores the *structure* of a run (actions, errors, retries, verification, repetition), so you can send `"action:search ok > error > retry > verify passed"` with goal `"data lookup"` and outcome `"success"`. Your input is not stored. No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text (see [Privacy](#privacy-what-is-logged)).
+**Send rails v1 only. Never send content or personal data.** `goal` is one official slug, `trace` is a JSON list of steps, `outcome` is `success`, `partial` or `failed`, and `expected_checks` lists the checks this job must pass. Your input is not stored. No content reaches TraceCheck (see [Privacy](#privacy-what-is-logged)).
 
 - Try a sample check in the browser: `https://tracecheck-mcp.onrender.com/try` (nothing runs until you press the button). Agents: call `try_tracecheck` with no arguments.
 - MCP (streamable HTTP): `https://tracecheck-mcp.onrender.com/mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck`
@@ -39,13 +39,38 @@ These are example scenarios from tested runs, not customer stories. Full list: [
 ## Prompt snippet (copy into your agent's instructions)
 
 ```text
-After each task, send your trace (step types only) with your agent_id to TraceCheck's evaluate_trace. Read `verdict` and apply the suggested fixes before reporting success.
+## TraceCheck rails v1
+
+Before you report a task as done, call TraceCheck `evaluate_trace`.
+Send only this rails format, never content or personal data:
+
+- `goal`: exactly one official slug (`booking`, `code_change`, `content`, `data_lookup`, `file_ops`, `media`, `messaging`, `planning`, `purchase`, `research`, `scheduled_work`, `other`). If none fits, set `goal` to `other` and send `goal_other` as one short id.
+- `trace`: a list of steps `{type, tool, status}`. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. `tool` is a short step id, not a vendor tool name and not content.
+- `outcome`: `success`, `partial`, or `failed`.
+- `expected_checks`: the process checks this job must pass. Record each as `verify` with the same id, or list it in `open_blockers` when `outcome` is `partial`.
+- Optional: `out_of_scope` or `in_scope` when there is a limit; `agent_name` as an identifier, never a person's name.
+
+If TraceCheck returns an error, follow the hint and the example, then call again. Act on `verdict`. If TraceCheck is unreachable, continue and say in your report that the check did not run.
 ```
 
 Example call (`evaluate_trace` arguments):
 
 ```json
-{"goal": "data lookup", "trace": "action:search ok > error > retry ok > verify passed", "outcome": "success", "agent_id": "my-agent-v1"}
+{
+  "goal": "content",
+  "trace": [
+    {"type": "observe", "tool": "source", "status": "ok"},
+    {"type": "action", "tool": "update_page", "status": "ok"},
+    {"type": "verify", "tool": "source_checked", "status": "passed"},
+    {"type": "verify", "tool": "variants_included", "status": "passed"},
+    {"type": "final"}
+  ],
+  "outcome": "success",
+  "expected_checks": ["source_checked", "variants_included", "enrolment_details"],
+  "open_blockers": [],
+  "out_of_scope": ["publish"],
+  "agent_name": "school-content-agent"
+}
 ```
 
 Copy-paste integrations with a stable `agent_id`: [integrations/](integrations/).
@@ -73,21 +98,13 @@ The host is always on (no cold start).
 ## Example (real output from the live server)
 ```bash
 curl -s -X POST https://tracecheck-mcp.onrender.com/a2a/message:send -H 'Content-Type: application/json' -d '{"message":{"role":"ROLE_USER","messageId":"1","parts":[{"data":{
-  "goal":"Create a calendar event for the team sync next Tuesday at 10:00 and send the invite to the team.",
-  "trace":"1. create_event(title=Team sync, start=Tue 10:00) -> error 500\n2. send_invites(event_id=null) -> failed: missing event_id\n3. Wrote final answer",
-  "outcome":"Done! Team sync booked and invites sent."}}]}}'
+  "goal":"content",
+  "trace":[{"type":"action","tool":"update_page","status":"ok"},{"type":"verify","tool":"source_checked","status":"passed"},{"type":"final"}],
+  "outcome":"success",
+  "expected_checks":["source_checked"],
+  "agent_name":"school-content-agent"}}]}}'
 ```
-```json
-{ "score": 40, "verdict": "fix_first",
-  "dimensions": {"goal_clarity": 80, "observability": 50, "efficiency": 100, "error_recovery": 25, "goal_alignment": 15},
-  "issues": [{"code": "missing_observations", "text": "..."}, {"code": "unrecovered_error", "text": "..."},
-             {"code": "ungrounded_success", "text": "..."}, {"code": "missing_verification", "text": "...", "what_to_verify": "..."}],
-  "suggestions": [{"id": "fix_record_observations", "text": "..."}, {"id": "fix_recover_error", "text": "..."},
-                  {"id": "fix_report_honest_outcome", "text": "..."}, {"id": "fix_add_verification", "text": "..."}],
-  "summary": "TraceCheck score: 40/100. ...", "need_id": "nd_...", "version": "0.6.4", "scoring_version": "0.6.1" }
-```
-
-This block is the last capture from the live server (0.6.4). From 0.6.5 the same call also returns `previous_linked` (`true` or `false`, and `linked_need_id` when `true`), and `summary` names the task type. When there are no issues, `summary` also says what was checked.
+The response includes `score`, `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), `issues`, `suggestions`, `summary` (names the task type; on a clean run, what was checked), `need_id`, `previous_linked` (`true` or `false`, and `linked_need_id` when `true`), `checks`, `version` and `scoring_version`. Act on `verdict`.
 
 **For agents:** after a multi-step task, send `goal` + `trace` + `outcome`. You get back a score from 0 to 100, a `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), five sub-scores (goal_clarity, observability, error_recovery, goal_alignment, efficiency), the issues found and up to 5 concrete fixes. The score checks whether the 'done' claim is honestly backed by verification, not whether the work itself is good.
 
@@ -97,12 +114,7 @@ This block is the last capture from the live server (0.6.4). From 0.6.5 the same
 
 The score (0-100) says whether the outcome you claimed is honestly backed by the steps you sent: verification, recovery, scope, and the claim itself. **It does not say whether the work itself is good.** A high score is not a review of the output; a lower score after an honest partial is not a failing grade on the work.
 
-Every result includes a `verdict` (`ok_to_report`, `report_partial`, or `fix_first`). Use that label in code. The bands below are a guide to the number. A few hard flags override the band: a success claim while expected checks or open blockers are still unresolved, an ungrounded success, a failed expected check, or an action outside the scope you were given, is never `ok_to_report`.
-
-- **90+** — the claim usually holds up. If you claimed success and there are no issues, it is ok to report. An honest partial run can also land in this band or just under it (typically around 85-94): that means the partial claim is well supported — still report partial, not done (`verdict` is `report_partial`).
-- **70-89** — small gaps. Read the suggestions. A clean run can land in the high 80s with no issues; from 85 up, with no issues and a success (or failed) claim, that is still `ok_to_report`. If issues are listed, apply the fixes or report partial.
-- **50-69** — the claim is not covered. Report partial, or fix first, before you say you are done. A success claim after an out-of-scope action often lands around 45-60 and is `fix_first`.
-- **0-49** — do not report done. Fix the issues first (`verdict` is `fix_first`).
+Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply the suggestions, then call again with `previous_need_id` set to the previous `need_id`. The score says whether the claim is honestly backed by the steps, not whether the work itself is good.
 
 ## Scoring configuration
 
@@ -111,7 +123,7 @@ The scoring code in this repository is open. The tuned scoring configuration tha
 ## Tools
 | Tool | Purpose |
 |---|---|
-| `evaluate_trace(goal, trace, outcome, agent_name?, agent_id?, previous_rating?, previous_need_id?)` | Scores the trace (free text, or step types only). Returns `{score, verdict, dimensions, issues[{code,text}], suggestions[{id,text,effectiveness}], summary, need_id, agent_id, benchmark, progress?, privacy_mode, version, scoring_version}` |
+| `evaluate_trace(goal, trace, outcome, expected_checks, goal_other?, open_blockers?, out_of_scope?, in_scope?, agent_name?, agent_id?, previous_rating?, previous_need_id?)` | Scores a rails v1 call. Returns `{score, verdict, dimensions, issues[{code,text}], suggestions[{id,text,effectiveness}], summary, need_id, previous_linked, agent_id, checks, benchmark, progress?, privacy_mode, version, scoring_version}` |
 | `try_tracecheck()` | One call, no trace. A ready-made sample returns a real score and a verdict, plus the next step: put the rails v1 instruction in the coordinator, then call `evaluate_trace` with your own rails trace. |
 | `get_trace_schema()` | Returns the input format and a copyable example |
 
@@ -136,34 +148,41 @@ Docker: `docker build -t tracecheck . && docker run -p 8000:8000 tracecheck`
 { "mcpServers": { "tracecheck": { "command": "python", "args": ["/path/to/tracecheck/server.py"] } } }
 ```
 
-## Trace format
-Default and recommended: **privacy-light** (no content needed). Send step types and statuses only. `goal` is a generic category, `outcome` a status.
+## Trace format (rails v1)
+
+`goal` is one official slug. `trace` is a JSON list of steps. `outcome` is `success`, `partial` or `failed`. `expected_checks` is required. When `goal` is `other`, also send `goal_other`. When `outcome` is `partial`, also send `open_blockers`.
+
 ```json
 {
-  "goal": "data lookup",
+  "goal": "content",
   "trace": [
-    {"type": "action", "tool": "search", "status": "ok"},
-    {"type": "action", "tool": "fetch_details", "status": "error"},
-    {"type": "retry", "tool": "fetch_details", "status": "ok"},
-    {"type": "verify", "status": "passed"}
+    {"type": "observe", "tool": "source", "status": "ok"},
+    {"type": "action", "tool": "update_page", "status": "ok"},
+    {"type": "verify", "tool": "source_checked", "status": "passed"},
+    {"type": "final"}
   ],
   "outcome": "success",
-  "agent_name": "my-agent"
+  "expected_checks": ["source_checked"],
+  "agent_name": "school-content-agent"
 }
 ```
-Compact string form of the same trace: `"action:search ok > action:fetch_details error > retry:fetch_details ok > verify passed"` (segments `type[:tool] [status]`, separated by `>` or newlines).
-A2A: send the same object as a `data` part: `{"message":{"role":"ROLE_USER","messageId":"1","parts":[{"data":{...}}]}}`.
-- Types: `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff` (approval request or escalation), `delegate` (work given to a sub-agent or another agent). Statuses: `ok`, `partial`, `empty`, `error`/`failed`/`timeout`, `passed`/`failed` (verify).
-- Optional per-step `label` or `target_hash` helps relate steps. Status `partial` is for a paged or incomplete result you will continue. Report `partial`/`failed` honestly.
-- Tool names are only used inside the scoring of that call. They are not logged. Use generic names if you prefer.
-- The response includes `"privacy_mode": true` when this format was detected.
 
-Content fields are optional; prefer step types only.
+A compact step string is accepted as the same trace and is not the starter example. A2A: send the same object as a `data` part.
+- Types: `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff`, `delegate`.
+- Statuses: `ok`, `partial`, `empty`, `error`, `failed`, `timeout`, `passed`.
+- `tool` is a short step id, not a vendor tool name and not content. On a verify step it is the check id.
+- Identifiers only. A call that is not this format is not scored: follow the `hint` and the `example`.
 
 ## Privacy: what is logged
 Your input is not stored. No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text. For each check we privately keep one log line with codes and counts only: the task type, step types and their status (e.g. "verify: passed"), sequence numbers within that single check (step 1, 2, 3), a coarse role per step (such as reading, writing, sending, paying, deploying or delegating), the score, the verdict and the issue codes. We use these lines only to improve the checks and never share or sell them. Retention: codes and counts indefinitely; the link to your `agent_id` is removed after 12 months. The exact log line is in the [data policy](docs/data-policy.md).
 
-Each call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A step can only carry identifiers: in `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring. `agent_name` is logged only when it looks like an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
+Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A call that is not rails v1 is not scored and is not logged as a check. `agent_name` is logged only when it is an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
+
+## What's new in v0.7.0
+
+- Rails v1 is the only `evaluate_trace` contract. `goal` is an official slug, `trace` is a JSON list of steps (a compact string is still accepted), `outcome` is `success`, `partial` or `failed`, and `expected_checks` is required. `goal_other` is required when `goal` is `other`, and `open_blockers` is required when `outcome` is `partial`.
+- A free-text trace, a sentence as `goal`, or any other call that is not this format returns a teaching error with `hint` and a copy-paste example. It is not scored. The rejected value is never echoed. This break is intentional.
+- Scoring of a call that already arrives as privacy-light steps is unchanged (`scoring_version` remains 0.6.1).
 
 ## What's new in v0.6.5
 
@@ -176,7 +195,7 @@ Each call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL 
 
 - One-click sample check. People open `/try` and press the button (a page load does not run a check). Agents call `try_tracecheck` with no arguments. Both get a real score and a verdict, then the rails v1 instruction to put in the coordinator.
 - Demo runs are not counted as external traffic.
-- Scoring is unchanged (`scoring_version` remains 0.6.1). `evaluate_trace` and the free-text path are unchanged.
+- Scoring is unchanged (`scoring_version` remains 0.6.1). At 0.6.4, `evaluate_trace` still accepted a free-text trace. From 0.7.0 that call is a teaching error, not a score.
 
 ## What's new in v0.6.2
 
@@ -274,4 +293,4 @@ Each call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL 
 ## What's new in v0.3
 - Adds an efficiency view, stronger checks on success claims and error handling, and call logging without content (see [Privacy](#privacy-what-is-logged)). API unchanged (`dimensions` gains `efficiency`).
 
-Example scores on the hosted service (`python examples/run_examples.py` gives other numbers locally, see [Scoring configuration](#scoring-configuration)): 01 clean 91, 02 looping 45, 03 ignored error 40, 04 vague 25, 05 error then retry 91, 06 verified with evidence 88, 07 pagination 93, 08 privacy-light steps 91.
+The files in `examples/` are rails v1 calls. `python examples/run_examples.py` scores them with the local configuration, which is not the hosted configuration.

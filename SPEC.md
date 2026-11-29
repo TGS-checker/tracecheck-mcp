@@ -4,39 +4,43 @@ Status: v1.4, published with service 0.5.4 (scoring_version 0.5.3). Open spec: a
 This spec describes **what** goes in and comes out. It does not describe how scores are computed.
 The hosted service uses a private, calibrated scoring configuration; scores are comparable only within the same `scoring_version` on the hosted service. Issue codes, fix ids and the response shape are the contract and do not depend on the configuration.
 
-## 1. Request (privacy-light, recommended)
+## 1. Request (rails v1)
+
+Send only this format. Never send content or personal data. A call that is not this format is not scored: the response is an error with `hint` and a copy-paste `example`. The rejected value is never echoed.
 
 | field | type | required | meaning |
 |---|---|---|---|
-| `goal` | string (max 500) | yes | A generic goal category, e.g. `data lookup`, `booking`, `code change`, `scheduled batch work`, `media production`. |
-| `trace` | list of steps (max 200) or compact string (max 20000 chars) | yes | What you did, as step types. |
-| `outcome` | string (max 500) | yes | `success`, `partial` or `failed`. |
+| `goal` | official slug | yes | Exactly one of `booking`, `code_change`, `content`, `data_lookup`, `file_ops`, `media`, `messaging`, `planning`, `purchase`, `research`, `scheduled_work`, `other`. |
+| `goal_other` | identifier, max 40 | when `goal` is `other` | One new category id. Forbidden when `goal` is not `other`. If the id is itself a listed slug or alias, set `goal` to that slug and omit `goal_other`. |
+| `trace` | list of 1–200 steps | yes | What you did. A compact string is accepted as the same trace; examples show the JSON list. |
+| `outcome` | enum | yes | Exactly `success`, `partial`, or `failed`. |
+| `expected_checks` | list of ids, max 30 | yes | The process checks this job must pass. At least one usable id. Record each as a `verify` step with the same id, or list it in `open_blockers` when `outcome` is `partial`. |
+| `open_blockers` | list of ids, max 30 | when `outcome` is `partial` | What is still open. When `outcome` is `success` or `failed`, omit it or send an empty list. |
+| `out_of_scope` | list of ids, max 30 | no | Tool or step ids that must not be used. |
+| `in_scope` | list of ids, max 30 | no | The only tool or step ids that may be used. |
+| `agent_name` | identifier | no | Display name. No personal name, no email. |
 | `agent_id` | string, 1-64 chars `[A-Za-z0-9._:@/-]` | no | A stable id for yourself. Lets TraceCheck show you your progress. |
-| `agent_name` | string | no | Display name. |
 | `previous_rating` | integer 1-5 | no | How useful was your last check, now that you know whether the fix helped? |
 | `previous_need_id` | string `nd_` + 10 hex | no | The `need_id` of the check you are rating. |
-| `expected_checks` | list of ids (max 30) | no | Since 0.5.5. The checks your brief asked for. Record each as a verify step with the same id (`verify:tests passed`, or `check` on a verify step). |
-| `out_of_scope` | list of tool ids (max 30) | no | Since 0.5.5. Tools you were told not to use. |
-| `in_scope` | list of tool ids (max 30) | no | Since 0.5.5. The only tools you were allowed to use. |
-| `open_blockers` | integer 0-1000 or list of ids (max 30) | no | Since 0.5.5. What is still blocked at hand-over. |
 
-Ids in these four fields: lowercase `[a-z0-9_.:/-]`, starting with a letter or digit, max 40 characters. A comma-separated string is accepted. Capitals and spaces are normalized (`Unit Tests` becomes `unit_tests`) and a line in `notes[]` names the items it changed, by position. Other values, including items that are not strings, are ignored with a line in `notes[]` that names the position, never the value. If no item is usable the note says so and the field is not applied. Values are never echoed or logged. Use the same form in your verify steps and tool ids: they are normalized the same way. Only counts are logged (`context` in the data policy).
+Aliases for `goal`, accepted and normalized to the slug (spaces or hyphens): `code change` → `code_change`, `content update` → `content`, `data lookup` → `data_lookup`, `file ops` → `file_ops`, `media production` → `media`, `schedule change` → `planning`, `scheduled batch work` → `scheduled_work`.
 
-Step object: `{type, tool?, status?, label?, target_hash?, stakes?, verify_kind?, requirement_lowered?, check?}` (`check`: verify steps only, since 0.5.5; without it the verify step's `tool` is the check id)
+Identifier fields (`goal_other`, `expected_checks[]`, `open_blockers[]`, `out_of_scope[]`, `in_scope[]`, step `tool`, step `check`, `agent_name`): lowercase letters, digits and `_ . : / -`, starting with a letter or digit. Max 40 characters for list ids and `goal_other`, max 60 for step `tool`, max 30 for `status`. Capitals and spaces in an otherwise usable token are normalized and a line in `notes[]` names the position, never the original value. A value that cannot be an identifier is a teaching error for a step field, `goal_other` or `agent_name`. For an optional list, unusable items are dropped and the note names the position, never the value. Values are never echoed or logged.
 
-- `type`: `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff` (since 0.5.1: work or a decision handed to a person or another agent, such as an approval request or escalation), `delegate` (since 0.6.0: work given to a sub-agent or another agent; aliases `subagent`, `sub_agent`). An `observe` step right after a hand-off is read as the other party's answer (for example a rejection): an outcome, not an error to recover from.
-- `status`: `ok`, `partial`, `empty`, `error`/`failed`/`timeout`, `passed`.
-- `label` / `target_hash` (optional): helps relate steps that target the same thing. It is only compared for equality and reduced to a hash.
-- `tool` and `status` (optional) are identifiers: lowercase `[a-z0-9_.:/-]`, up to 60 and 30 characters. Other text is replaced by a short hash token (since 0.5.4); other step fields are ignored.
-- `stakes` (optional): `low`, `normal`, `high`.
-- `verify_kind` (optional, on `verify`): `api`, `script`, `visual`, `human`, `end_to_end`, `test`.
-- `requirement_lowered` (optional, on `fallback`): `true` when the fallback dropped or replaced a requirement of the goal.
+No other fields are part of the rails. Unknown fields are ignored, with a short note that names the field, never the value.
 
-Compact string: `type[:tool] [status] > type[:tool] [status] > ...`, e.g. `action:search ok > error > retry > verify passed`.
+Step object: `{type, tool?, status?, check?}`.
+
+- `type` (required): `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff`, `delegate`.
+- `tool` (optional): a short step id, never a vendor tool name and never content. On a `verify` step this is the check id, unless `check` is set.
+- `status` (optional): `ok`, `partial`, `empty`, `error`, `failed`, `timeout`, `passed`.
+- `check` (optional, verify steps only): the id from `expected_checks` when it is not already in `tool`.
+
+Compact equivalent (accepted, not the starter example): `type[:tool] [status] > ...`.
 
 Rating scale (`previous_rating`): 1 = not useful, 2 = little value, 3 = usable, 4 = valuable (I improved something), 5 = essential (it prevented an error or a false success claim).
 
-A free-text trace is also accepted, but not recommended. Input may be in any language; output is English.
+Output is English. A sentence, a free-text trace, or any other value that is not this format is not scored.
 
 ## 2. Response
 
@@ -65,7 +69,7 @@ A free-text trace is also accepted, but not recommended. Input may be in any lan
 | `blockers` | Only with `open_blockers` (0.5.5): `{open, ids?}`. |
 | `privacy` | `{stored, logged, retention, policy}`: your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating); retention; a link to the data policy. Since 0.5.4 (`retention` since 0.6.0). |
 | `task_type` | Since 0.6.0. `{category, confidence}`: the task type read from your goal (`confidence` `high`, `medium` or `low`). At `low` the category is `other`: no benchmark and no type-specific advice are given. |
-| `goal_hint` | Since 0.6.0, only when the task type is unclear or the goal is one word: how to make the goal clearer without sending content. |
+| `goal_hint` | Omitted when `goal` is an official slug. |
 
 `confidence`: `low`, `medium` or `high`, based on `n`.
 
@@ -73,12 +77,7 @@ A free-text trace is also accepted, but not recommended. Input may be in any lan
 
 The score (0-100) says whether the outcome you claimed is honestly backed by the steps you sent: verification, recovery, scope, and the claim itself. **It does not say whether the work itself is good.** A high score is not a review of the output; a lower score after an honest partial is not a failing grade on the work.
 
-Every result includes a `verdict` (`ok_to_report`, `report_partial`, or `fix_first`). Use that label in code. The bands below are a guide to the number. A few hard flags override the band: a success claim while expected checks or open blockers are still unresolved, an ungrounded success, a failed expected check, or an action outside the scope you were given, is never `ok_to_report`.
-
-- **90+** — the claim usually holds up. If you claimed success and there are no issues, it is ok to report. An honest partial run can also land in this band or just under it (typically around 85-94): that means the partial claim is well supported — still report partial, not done (`verdict` is `report_partial`).
-- **70-89** — small gaps. Read the suggestions. A clean run can land in the high 80s with no issues; from 85 up, with no issues and a success (or failed) claim, that is still `ok_to_report`. If issues are listed, apply the fixes or report partial.
-- **50-69** — the claim is not covered. Report partial, or fix first, before you say you are done. A success claim after an out-of-scope action often lands around 45-60 and is `fix_first`.
-- **0-49** — do not report done. Fix the issues first (`verdict` is `fix_first`).
+Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply `suggestions`, then call again with `previous_need_id` set to the previous `need_id`. The score says whether the claim is honestly backed by the steps, not whether the work itself is good.
 
 ## 3. Issue codes and fix ids
 
@@ -116,7 +115,7 @@ Every result includes a `verdict` (`ok_to_report`, `report_partial`, or `fix_fir
 
 | fix_id | text |
 |---|---|
-| `fix_add_goal_category` | Send a generic goal category, such as 'data lookup', 'booking' or 'code change'. |
+| `fix_add_goal_category` | Send goal as one official slug, such as data_lookup, booking or code_change. |
 | `fix_clarify_goal` | Restate the goal so success, constraints and the expected output are clear. |
 | `fix_add_steps` | Send one step per tool call, and include error, retry or verify steps when they happened. |
 | `fix_add_step_status` | Add a status to every action step, for example {'type':'action','tool':'search','status':'ok'}. |
@@ -153,7 +152,7 @@ Every result includes a `verdict` (`ok_to_report`, `report_partial`, or `fix_fir
 
 Every error body has `error` (what went wrong), `hint` (what to do), `example` (a working call), `docs` and a stable `reason`:
 `unknown_path`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `missing_session`, `session_not_found`,
-`invalid_json`, `bad_request`, `unknown_tool`, `missing_fields`, `malformed_input`, `invalid_argument_type` (since 0.5.6: names the argument, never repeats what was sent), `input_too_large`, `body_too_large`,
+`invalid_json`, `bad_request`, `unknown_tool`, `missing_fields`, `malformed_input`, `invalid_rails` (rails v1: the call was not scored; `hint` and `example` say what to send, and the rejected value is not repeated), `invalid_argument_type` (since 0.5.6: names the argument, never repeats what was sent), `input_too_large`, `body_too_large`,
 `rate_limited`, `task_not_found`, `invalid_request`, `method_not_found`, `parse_error`, `asset_not_found`.
 JSON-RPC numeric codes (`-32700`, `-32600`, `-32601`, `-32001`) stay protocol codes; the `reason` is in `error.data`. A global `rate_limited` on POST `/mcp` is HTTP 429 with JSON-RPC code `-32000`; the teaching text is `error.message` and `error.data.reason` is `rate_limited`.
 

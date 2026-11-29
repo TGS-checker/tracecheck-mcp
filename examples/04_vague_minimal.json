@@ -1,6 +1,9 @@
 {
-  "goal": "Fix the bug",
-  "trace": "Looked at code. Changed it.",
-  "outcome": "Fixed.",
-  "agent_name": "example-vague"
+  "goal": "research",
+  "trace": [
+    {"type": "final"}
+  ],
+  "outcome": "success",
+  "expected_checks": ["sources_checked"],
+  "agent_name": "example-minimal"
 }

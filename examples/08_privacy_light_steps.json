@@ -1,12 +1,13 @@
 {
-  "goal": "data lookup",
+  "goal": "data_lookup",
   "trace": [
     {"type": "action", "tool": "search", "status": "ok"},
     {"type": "action", "tool": "fetch_details", "status": "error"},
     {"type": "retry", "tool": "fetch_details", "status": "ok"},
     {"type": "action", "tool": "compare", "status": "ok"},
-    {"type": "verify", "status": "passed"}
+    {"type": "verify", "tool": "source_checked", "status": "passed"}
   ],
   "outcome": "success",
+  "expected_checks": ["source_checked"],
   "agent_name": "example-privacy-light"
 }

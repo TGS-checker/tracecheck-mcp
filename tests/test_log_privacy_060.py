@@ -27,17 +27,16 @@ def _line(**kw):
 
 def _canary_call():
     trace = [{"type": "action", "tool": "canary_tool_alice", "status": "ok", "label": "Canary label for Alice"},
-             {"type": "call", "tool": "Nightjar secret tool name", "status": "canary weird status"},
+             {"type": "action", "tool": "canary_nightjar", "status": "error"},
              {"type": "delegate", "tool": "canary_delegate_bot", "status": "ok"},
              {"type": "verify", "check": "canary_check_1", "status": "failed", "verify_kind": "test"},
              {"type": "retry", "tool": "canary_tool_alice", "status": "ok"},
              {"type": "verify", "check": "canary_check_1", "status": "passed"},
              {"type": "action", "tool": "canary_scope_tool", "status": "ok"},
              {"type": "handoff", "tool": "canary_owner", "status": "ok"},
-             {"type": "observe", "status": "denied"},
+             {"type": "observe", "status": "empty"},
              {"type": "final", "status": "ok", "text": "Alice's s3cr3t final answer"}]
-    return _line(goal="Canary task: reschedule Alice's Nightjar meetings", trace=trace,
-                 outcome="success: canary moved all of Alice's meetings", agent_name="canary-agent",
+    return _line(goal="planning", trace=trace, outcome="success", agent_name="canary-agent",
                  agent_id="canary-agent-id-s3cr3t", expected_checks=["canary_check_1", "canary_check_2"],
                  out_of_scope=["canary_scope_tool"], open_blockers=["canary_blocker"])
 
@@ -74,11 +73,17 @@ def test_validator_drops_unknown_fields_and_bad_values():
     assert "alice" not in json.dumps(out).lower()
 
 
-def test_free_text_traces_log_no_steps():
-    entry = json.loads(_line(goal="Canary: write Alice a note", trace="Alice opened the canary file\nVerified: done",
-                             outcome="done").split(" ", 1)[1])
-    assert entry["steps"] is None and entry["parse_notes"] == ["free_text"]
-    assert "alice" not in json.dumps(entry).lower()
+def test_free_text_is_not_logged_and_not_echoed():
+    out = io.StringIO()
+    old = server._CALL_STREAM
+    server._CALL_STREAM = out
+    try:
+        r = server.serve_evaluation("Canary: write Alice a note", "Alice opened the canary file\nVerified: done",
+                                    "done", expected_checks=["tests"], client={"user_agent": "pytest/1"})
+    finally:
+        server._CALL_STREAM = old
+    assert r["reason"] == "invalid_rails" and "score" not in r
+    assert "alice" not in json.dumps(r).lower() and "TRACECHECK_CALL" not in out.getvalue()
 
 
 def test_check_log_line_script_accepts_a_real_line(tmp_path):
@@ -101,8 +106,8 @@ def test_a2a_and_mcp_calls_log_without_dropped_fields():
     try:
         with TestClient(server.build_http_app()[0]) as c:
             body = {"message": {"role": "user", "messageId": "m1", "parts": [{"data": {
-                "goal": "canary data lookup", "trace": "action:canary_search ok > verify passed", "outcome": "success",
-                "agent_name": "pytest-a2a"}}]}}
+                "goal": "data_lookup", "trace": "action:canary_search ok > verify:canary_check passed",
+                "outcome": "success", "expected_checks": ["canary_check"], "agent_name": "pytest-a2a"}}]}}
             c.post("/a2a/message:send", json=body)
             c.post("/a2a", json={"jsonrpc": "2.0", "id": 1, "method": "message/send", "params": body})
     finally:

@@ -6,7 +6,8 @@ from starlette.testclient import TestClient
 
 import server
 
-SAMPLE = {"goal": "data lookup", "trace": "action:search ok > error > retry > verify passed", "outcome": "success"}
+SAMPLE = {"goal": "data lookup", "trace": "action:search ok > error > retry > verify passed", "outcome": "success",
+          "expected_checks": ["reviewed"]}
 TRACES = [
     ("data lookup", "action:search ok > error > retry > verify passed", "success"),
     ("data lookup", "action:search error > action:send error > final", "success"),
@@ -21,13 +22,18 @@ TRACES = [
 
 
 def test_every_issue_has_code_and_every_fix_has_id():
-    for goal, trace, outcome in TRACES:
+    for goal, trace, outcome in TRACES[:4]:
         r = server.score_trace(goal, trace, outcome)
         for i in r["issues"]:
             assert i["code"] in server.ISSUES and i["text"]
         for f in r["suggestions"]:
             assert f["id"] in server.FIXES and f["id"].startswith("fix_") and f["text"]
         assert r["scoring_version"] == server.SCORING_VERSION
+    for goal, trace, outcome in TRACES[4:]:
+        r = server.score_trace(goal, trace, outcome)
+        blob = json.dumps(r)
+        assert r["reason"] == "invalid_rails" and "score" not in r and r["hint"] and r["example"]
+        assert "Lisbon" not in blob and "TP123" not in blob and goal not in blob
 
 
 def test_catalog_naming_rules():
@@ -66,11 +72,13 @@ def test_agent_id_never_raw_ip(monkeypatch):
 
 def test_repeat_call_gets_progress_and_need_id(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "calls.jsonl")
-    first = server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="test-progress-1")
+    first = server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                                  expected_checks=["reviewed"], agent_id="test-progress-1")
     assert re.fullmatch(r"nd_[0-9a-f]{10}", first["need_id"])
     assert "previous_rating" in first["rating_request"] and first["benchmark"]["n"] == 0
     second = server.evaluate_trace("data lookup", "action:search ok > verify passed > final", "success",
-                                   agent_id="test-progress-1", previous_rating=4, previous_need_id=first["need_id"])
+                                   expected_checks=["reviewed"], agent_id="test-progress-1",
+                                   previous_rating=4, previous_need_id=first["need_id"])
     assert second["progress"]["previous_score"] == first["score"]
     assert "missing_verification" in second["progress"]["resolved"]
     assert second["rating_received"] == 4
@@ -115,12 +123,14 @@ def test_serving_knowledge_is_matched(tmp_path, monkeypatch):
                                                              "deciles": [50, 60, 65, 70, 80, 82, 85, 88, 91]}}}))
     monkeypatch.setattr(server, "SERVING_FILE", sv)
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "c.jsonl")
-    r = server.evaluate_trace("data lookup", "action:search ok > action:fetch ok > final", "success", agent_id="m1")
+    r = server.evaluate_trace("data lookup", "action:search ok > action:fetch ok > final", "success",
+                              expected_checks=["reviewed"], agent_id="m1")
     first = r["suggestions"][0]
     assert first["id"] == "fix_add_verification" and first["effectiveness"]["applied_n"] == 7
     assert r["benchmark"]["n"] == 40 and r["benchmark"]["confidence"] == "medium" and "your_percentile" in r["benchmark"]
     sv.write_text("{broken")
-    r2 = server.evaluate_trace("data lookup", "action:search ok > final", "success", agent_id="m1")
+    r2 = server.evaluate_trace("data lookup", "action:search ok > final", "success",
+                               expected_checks=["reviewed"], agent_id="m1")
     assert r2["benchmark"]["n"] == 0  # clean fallback
 
 

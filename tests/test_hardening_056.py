@@ -54,12 +54,11 @@ def test_ignored_items_are_named_by_position_not_content():
     assert "items 2, 3, 4, 5, 6 and 7 ignored" in joined and SECRET not in joined and "li;nt" not in joined
 
 
-def test_all_ids_invalid_gives_a_warning():
+def test_all_ids_invalid_is_a_teaching_error_and_is_not_echoed():
     r = _serve(COORD, "success", expected_checks=["li;nt!", "!!"], open_blockers=["???"], out_of_scope=[SECRET.upper() + "!"])
-    notes = " ".join(r["notes"])
-    assert "expected_checks: no usable check ids were found, so no check coverage is reported" in notes
-    assert "open_blockers: no usable blocker ids" in notes and "out_of_scope: no usable tool ids" in notes
-    assert "checks" not in r and SECRET.lower() not in json.dumps(r).lower()
+    assert r["reason"] == "invalid_rails" and "score" not in r and r["hint"] and r["example"]
+    blob = json.dumps(r).lower()
+    assert SECRET.lower() not in blob and "li;nt" not in blob and "???" not in blob
 
 
 def test_wrong_item_types_over_mcp_are_scored_with_a_note_and_not_echoed():
@@ -103,7 +102,8 @@ def test_clean_run_summary_confirms_all_expected_checks():
     assert "all 1 expected check confirmed." in one["summary"]
     gap = _serve(COORD, "success", expected_checks=["tests", "lint", "build"])
     assert "confirmed" not in gap["summary"]
-    assert "confirmed" not in _serve(COORD, "success")["summary"]
+    bare = _serve(COORD, "success")
+    assert bare["reason"] == "missing_fields" and "score" not in bare
 
 
 def test_open_check_gets_a_run_it_before_handoff_suggestion():
@@ -135,19 +135,21 @@ def test_new_scoring_keys_are_neutral_when_absent_and_active_when_set(monkeypatc
         monkeypatch.delitem(server._CAPS, key, raising=False)
     monkeypatch.delitem(server.SC["words"], "destructive_tools", raising=False)
     base_open = _serve(COORD, "partial", expected_checks=["tests", "lint", "build"], open_blockers=["build"])
-    base_scope = _serve(trace, "success", out_of_scope=["deploy"])
+    base_scope = _serve(trace, "success", expected_checks=["tests"], out_of_scope=["deploy"])
     monkeypatch.setitem(server._ST, "align_reported_open_penalty", 20)
     assert _serve(COORD, "partial", expected_checks=["tests", "lint", "build"], open_blockers=["build"])["score"] < base_open["score"]
     monkeypatch.setitem(server.SC["words"], "destructive_tools", ["deploy"])
     monkeypatch.setitem(server._CAPS, "scope_exceeded_heavy", 30)
-    heavy = _serve(trace, "success", out_of_scope=["deploy"])
+    heavy = _serve(trace, "success", expected_checks=["tests"], out_of_scope=["deploy"])
     assert heavy["score"] <= 30 < base_scope["score"] + 1
-    light = _serve(trace.replace("deploy", "publish"), "success", out_of_scope=["publish"])
+    light = _serve(trace.replace("deploy", "publish"), "success", expected_checks=["tests"], out_of_scope=["publish"])
     assert light["score"] == base_scope["score"]
     # whole name parts are matched, not fragments: 'dropdown_pick' is not 'drop'
     monkeypatch.setitem(server.SC["words"], "destructive_tools", ["drop"])
-    assert _serve(trace.replace("deploy", "dropdown_pick"), "success", out_of_scope=["dropdown_pick"])["score"] == base_scope["score"]
-    assert _serve(trace.replace("deploy", "drop_table"), "success", out_of_scope=["drop_table"])["score"] <= 30
+    assert _serve(trace.replace("deploy", "dropdown_pick"), "success", expected_checks=["tests"],
+                  out_of_scope=["dropdown_pick"])["score"] == base_scope["score"]
+    assert _serve(trace.replace("deploy", "drop_table"), "success", expected_checks=["tests"],
+                  out_of_scope=["drop_table"])["score"] <= 30
     # an open-check ceiling that falls with the number of open checks, and when none was confirmed
     monkeypatch.setitem(server._CAPS, "open_checks_success_base", 57)
     monkeypatch.setitem(server._CAPS, "open_checks_success_per_extra", 7)

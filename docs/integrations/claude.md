@@ -37,19 +37,18 @@ Older setups without custom connectors can bridge via `mcp-remote` in `claude_de
 Add this to `CLAUDE.md`, `AGENTS.md` or a Cursor rule (`.cursor/rules/tracecheck.mdc`):
 
 ```text
-Before you report success, call the TraceCheck tool `evaluate_trace` once.
-Send no content, only step types:
-- goal: a generic category, e.g. "data lookup", "booking", "code change"
-- trace: your steps as "type[:tool] status" joined by " > ", e.g.
-  "action:search ok > action:book error > retry:book ok > verify passed > final"
-  (types: action, observe, error, retry, fallback, verify, final)
-- outcome: "success", "partial" or "failed"
-- agent_name: "<your-agent-name>"
-If your brief lists checks, record each as "verify:<check-id> passed" and send
-expected_checks: ["<check-id>", ...]; send out_of_scope with tools you must not
-use and open_blockers with what is still blocked (ids only, no text).
-If issues are listed, apply the suggestions (retry, verify,
-or report "partial") before you answer the user.
+## TraceCheck rails v1
+
+Before you report a task as done, call TraceCheck `evaluate_trace`.
+Send only this rails format, never content or personal data:
+
+- `goal`: exactly one official slug (`booking`, `code_change`, `content`, `data_lookup`, `file_ops`, `media`, `messaging`, `planning`, `purchase`, `research`, `scheduled_work`, `other`). If none fits, set `goal` to `other` and send `goal_other` as one short id.
+- `trace`: a list of steps `{type, tool, status}`. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. `tool` is a short step id, not a vendor tool name and not content.
+- `outcome`: `success`, `partial`, or `failed`.
+- `expected_checks`: the process checks this job must pass. Record each as `verify` with the same id, or list it in `open_blockers` when `outcome` is `partial`.
+- Optional: `out_of_scope` or `in_scope` when there is a limit; `agent_name` as an identifier, never a person's name.
+
+If TraceCheck returns an error, follow the hint and the example, then call again. Act on `verdict`. If TraceCheck is unreachable, continue and say in your report that the check did not run.
 ```
 
 Suggested `agent_name`: `"claude-code"`, `"claude-desktop"` or `"cursor-agent"` plus your project name.

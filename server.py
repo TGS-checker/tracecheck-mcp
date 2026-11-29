@@ -3,15 +3,19 @@ TraceCheck MCP Server
 A minimal agent-first service for independent evaluation of agent execution traces.
 Helps agents improve their own processes by providing objective feedback.
 
+v0.7.0: rails v1 is the only evaluate_trace contract. goal is an official slug, trace is a step list
+(or the compact equivalent), outcome is success|partial|failed, expected_checks is required, and
+goal_other is required when goal is other. Free-text traces and sentence goals are teaching errors,
+not scores. Scoring of privacy-light steps is unchanged (scoring_version stays 0.6.1).
+GET /try, POST /try/run and try_tracecheck stay: the canned rails sample still scores.
 v0.6.5: response contract for calling agents (scoring unchanged, SCORING_VERSION stays 0.6.1).
 Every scored result has previous_linked true/false, and linked_need_id when the sent previous_need_id
 was linked. An unusable id (unknown, expired, or another agent's) keeps the one 0.6.1 learning message.
 summary names the task type, and on a run with no issues says what was checked.
 rate_limited returns a teaching error with a wait and the next call; the body is never empty.
-GET /try, POST /try/run and try_tracecheck are unchanged from 0.6.4.
 v0.6.4: one-click sample check. GET /try for people (the page does not score until the button is pressed),
 MCP tool try_tracecheck for agents (no arguments). Same ready-made rails v1 run. Scoring unchanged
-(SCORING_VERSION stays 0.6.1). evaluate_trace and the free-text path are unchanged.
+(SCORING_VERSION stays 0.6.1).
 v0.5.5: optional run context, all identifiers only: expected_checks (named check coverage n/m; missing, failed and
 unconfirmed checks named), out_of_scope / in_scope (scope_exceeded), open_blockers (success with open blockers).
 Without these fields, scores are identical to 0.5.4.
@@ -81,8 +85,8 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.6.5"
-SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool. 0.6.2 through 0.6.5 do not change scores.
+VERSION = "0.7.0"
+SCORING_VERSION = "0.6.1"  # 0.6.0: lessons L-001..L-007, delegate step, task type v1; 0.6.1: L-008 hand-off named by a tool. 0.6.2 through 0.7.0 do not change scores.
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
@@ -200,16 +204,67 @@ LIVE_USE_CASES = {
 }
 _UC_TRIGGER = {"UC-001": "missing_verification"}
 
-_SAMPLE_ARGS = {
-    "goal": "data lookup",
-    "trace": "action:search ok > error > retry > verify passed",
+# Canonical rails v1 call (locked contract). Copy-paste example for errors and get_trace_schema.
+RAILS_EXAMPLE = {
+    "goal": "content",
+    "trace": [
+        {"type": "observe", "tool": "source", "status": "ok"},
+        {"type": "action", "tool": "update_page", "status": "ok"},
+        {"type": "verify", "tool": "source_checked", "status": "passed"},
+        {"type": "verify", "tool": "variants_included", "status": "passed"},
+        {"type": "final"},
+    ],
     "outcome": "success",
+    "expected_checks": ["source_checked", "variants_included", "enrolment_details"],
+    "open_blockers": [],
+    "out_of_scope": ["publish"],
+    "agent_name": "school-content-agent",
 }
+RAILS_OTHER_EXAMPLE = {
+    "goal": "other",
+    "goal_other": "exam_regulation_update",
+    "trace": [
+        {"type": "action", "tool": "update_document", "status": "ok"},
+        {"type": "verify", "tool": "source_checked", "status": "passed"},
+        {"type": "final"},
+    ],
+    "outcome": "success",
+    "expected_checks": ["source_checked"],
+}
+_SAMPLE_ARGS = RAILS_EXAMPLE
 HOW_TO_CHECK_TRACE = [
-    "Call get_trace_schema for the exact input format and a copy-paste example.",
-    "Send step types only (privacy-light), e.g. 'action:search ok > error > retry > verify passed'.",
-    "Read the score (0-100) and verdict (ok_to_report, report_partial, or fix_first), then the issues and suggestions; apply the fixes and evaluate again.",
+    "Call get_trace_schema for the rails v1 format and a copy-paste example.",
+    "Send goal as one official slug, trace as a JSON list of steps, outcome as success, partial or failed, and expected_checks.",
+    "Follow verdict (ok_to_report, report_partial, or fix_first), apply the suggestions, and call again.",
 ]
+# Official goal slugs. Aliases below are the contract, not a classification keyword list.
+GOAL_SLUGS = (
+    "booking", "code_change", "content", "data_lookup", "file_ops", "media",
+    "messaging", "planning", "purchase", "research", "scheduled_work", "other",
+)
+_GOAL_ALIAS = {
+    "code change": "code_change",
+    "content update": "content",
+    "data lookup": "data_lookup",
+    "file ops": "file_ops",
+    "media production": "media",
+    "schedule change": "planning",
+    "scheduled batch work": "scheduled_work",
+}
+STEP_STATUSES = ("ok", "partial", "empty", "error", "failed", "timeout", "passed")
+STEP_TYPES_PUBLIC = ("action", "observe", "error", "retry", "fallback", "verify", "final", "handoff", "delegate")
+_TRACE_HINT = (
+    "Send trace as a JSON list of step objects, for example "
+    "{\"type\":\"action\",\"tool\":\"update_page\",\"status\":\"ok\"}. "
+    "Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. "
+    "tool is a short step id, not a vendor tool name and not content. "
+    "A compact step string is also accepted. Do not send sentences or content."
+)
+_GOAL_HINT_TEXT = (
+    "Send goal as exactly one official slug: " + ", ".join(GOAL_SLUGS) + ". "
+    "Spaces or hyphens in a listed alias are accepted. "
+    "If none fits, set goal to other and send goal_other as one short id."
+)
 
 
 def _service_base(request=None) -> str:
@@ -238,7 +293,7 @@ ENDPOINT_INDEX_HINT = (
 
 
 def _example_call() -> dict:
-    """One compact working call: evaluate_trace with a privacy-light trace."""
+    """One copy-paste rails v1 call."""
     return {"name": "evaluate_trace", "arguments": dict(_SAMPLE_ARGS)}
 
 
@@ -249,7 +304,8 @@ def actionable_error(error: str, *, hint: str | None = None, request=None, base:
         "error": error,
         "hint": hint or (
             "POST /mcp tools/call or POST /a2a/message:send. "
-            "1) get_trace_schema 2) send step types only 3) read score and fixes."
+            "Send the rails format: an official goal slug, a JSON list of steps, outcome, and expected_checks. "
+            "Call get_trace_schema for a copy-paste example."
         ),
         "example": _example_call(),
         "docs": f"{root}/llms.txt",
@@ -260,6 +316,26 @@ def actionable_error(error: str, *, hint: str | None = None, request=None, base:
         if k not in body:
             body[k] = v
     return body
+
+
+def teaching_error(error: str, hint: str, *, reason: str = "invalid_rails") -> dict:
+    """A rails rejection: hint and a copy-paste example. Never include the rejected value."""
+    return actionable_error(error, hint=hint + _TRY_HINT, reason=reason)
+
+
+def goal_slug(goal) -> str | None:
+    """Official slug for a rails goal, or None. Accepts the slug and the listed aliases (spaces or hyphens)."""
+    if not isinstance(goal, str):
+        return None
+    text = re.sub(r"\s+", " ", goal.strip().lower())
+    if not text:
+        return None
+    folded = text.replace("-", "_").replace(" ", "_")
+    if folded in GOAL_SLUGS:
+        return folded
+    return _GOAL_ALIAS.get(re.sub(r"\s+", " ", text.replace("-", " ")))
+
+
 _ICON_RAW = "https://raw.githubusercontent.com/TGS-checker/tracecheck-mcp/main/assets"
 ICONS = [
     Icon(src=f"{_ICON_RAW}/icon.png", mime_type="image/png", sizes=["256x256"]),
@@ -277,49 +353,60 @@ mcp = MCPServer(
     icons=ICONS,
     instructions=(
         "To try TraceCheck immediately, call try_tracecheck: no trace needed, you get a real score and a verdict. "
-        "Agent self-check and independent trace evaluation: call evaluate_trace after a multi-step run to get a 0-100 reliability score, "
-        "issue codes, concrete fixes, progress across runs and a benchmark, plus loop detection, error handling and missing verification, "
-        "before you report success. "
+        "## TraceCheck rails v1\n\n"
+        "Before you report a task as done, call TraceCheck evaluate_trace. "
+        "Send only this rails format, never content or personal data:\n"
+        "- goal: exactly one official slug (booking, code_change, content, data_lookup, file_ops, media, "
+        "messaging, planning, purchase, research, scheduled_work, other). "
+        "If none fits, set goal to other and send goal_other as one short id.\n"
+        "- trace: a list of steps {type, tool, status}. Types: action, observe, error, retry, fallback, verify, "
+        "final, handoff, delegate. tool is a short step id, not a vendor tool name and not content.\n"
+        "- outcome: success, partial, or failed.\n"
+        "- expected_checks: the process checks this job must pass. Record each as verify with the same id, "
+        "or list it in open_blockers when outcome is partial.\n"
+        "- Optional: out_of_scope or in_scope when there is a limit; agent_name as an identifier, never a person's name.\n"
+        "If TraceCheck returns an error, follow the hint and the example, then call again. Act on verdict. "
+        "If TraceCheck is unreachable, continue and say in your report that the check did not run.\n"
         "Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification "
-        "and tells you what still needs to be confirmed. No content needed: send step types only. Optional previous_rating (1-5) "
-        "and previous_need_id on a later call say how useful the last check was. Free, no API key. Discoverable via MCP and A2A. "
-        "Your input is not stored. No content reaches TraceCheck; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy."
+        "and tells you what still needs to be confirmed. "
+        "Optional previous_rating (1-5) and previous_need_id on a later call. Free, no API key. "
+        "Your input is not stored. No content reaches TraceCheck; per check one private log line with codes and counts only."
     ),
     version=VERSION,
 )
 
 
 EVALUATE_TRACE_DESCRIPTION = """\
-Agent self-check and independent trace evaluation: after a multi-step run, get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark, plus loop detection, error handling and missing verification, before you report success.
+Agent self-check and trace evaluation: a reliability score, loop detection and missing verification, before you report a task as done. Send only TraceCheck rails v1. Never send content or personal data.
 
 Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
 
-No content needed: send step types only (privacy-light). goal = a generic category, outcome = success | partial | failed, trace = step types + statuses as a list or a compact string such as "action:search ok > error > retry > verify passed". Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. Optional agent_id: a stable id for yourself; lets TraceCheck show you your progress.
+- goal: exactly one official slug (booking, code_change, content, data_lookup, file_ops, media, messaging, planning, purchase, research, scheduled_work, other). If none fits, set goal to other and send goal_other as one short id.
+- trace: a list of steps {type, tool, status}. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. tool is a short step id, not a vendor tool name and not content.
+- outcome: success, partial, or failed.
+- expected_checks: the process checks this job must pass (at least one id). Record each as verify with the same id, or list it in open_blockers when outcome is partial.
+- open_blockers: required when outcome is partial. Optional out_of_scope or in_scope when there is a limit. agent_name is an identifier, never a person's name.
 
-Coordinators and briefs with a checklist: optionally send expected_checks (the check ids your brief asked for, recorded as "verify:<check> passed"), out_of_scope or in_scope (tool ids) and open_blockers (count or ids). TraceCheck reports check coverage, names each missing, failed or unconfirmed check, and flags out-of-scope actions and success claims with open checks or blockers. Identifiers only.
+A compact step string is accepted as the same trace. Examples show the JSON list. If this tool returns an error, follow the hint and the example, then call again.
 
-Optional: previous_rating (1-5) and previous_need_id - how useful was your last check, now that you know whether the fix helped? 1 = not useful, 2 = little value, 3 = usable, 4 = valuable (I improved something), 5 = essential (it prevented a mistake or a false success).
+WHEN TO CALL: before reporting done. Free, no API key. Call get_trace_schema if you are unsure of the format. No trace yet? Call try_tracecheck with no arguments.
 
-WHEN TO CALL: after you finish or give up on a multi-step tool task, before reporting "done", or after a failure you want to learn from. Free, no API key. Call get_trace_schema first if you are unsure of the format. No trace yet? Call try_tracecheck with no arguments. You get a real score and a verdict from a ready-made sample, then a next step for your own rails trace.
-
-RETURNS: score, verdict, issues (with code), suggestions (with fix_id), summary (names the task type; when there are no issues, also what was checked), need_id, previous_linked (true or false; linked_need_id when true), task_type, goal_hint?, benchmark, progress?, checks?, scope?, blockers?, scoring_version. Apply the fixes and evaluate again. Your input is not stored. No content reaches TraceCheck: no task, step, tool, check or outcome text. Per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy.
+RETURNS: score, verdict (ok_to_report, report_partial, or fix_first), issues (with code), suggestions (with fix_id), summary (names the task type; when there are no issues, also what was checked), need_id, previous_linked (true or false; linked_need_id when true), checks, and optional scope, blockers, benchmark, progress. Act on verdict. Your input is not stored. No content reaches TraceCheck. Per check one private log line with codes and counts only. See the data policy.
 """
 
-_PRIVACY_LIGHT_EXAMPLE = {
-    "goal": "data lookup",
-    "trace": [{"type": "action", "tool": "search", "status": "ok"},
-              {"type": "action", "tool": "fetch_details", "status": "error"},
-              {"type": "retry", "tool": "fetch_details", "status": "ok"},
-              {"type": "verify", "status": "passed"}],
-    "outcome": "success",
-    "agent_name": "my-agent",
-}
-_PRIVACY_LIGHT_COMPACT = "action:search ok > action:fetch_details error > retry:fetch_details ok > verify passed"
-# 0.5.5: a generic coordinator run with a checklist from its brief. Identifiers only.
+# Same checklist call as before, shown as a JSON step list (rails v1). Compact form is still accepted.
 _COORDINATOR_EXAMPLE = {
-    "goal": "code change",
-    "trace": ("action:plan ok > action:delegate_build ok > action:delegate_qa ok > verify:tests passed > "
-              "verify:lint passed > verify:build passed > verify:docs passed > final"),
+    "goal": "code_change",
+    "trace": [
+        {"type": "action", "tool": "plan", "status": "ok"},
+        {"type": "action", "tool": "delegate_build", "status": "ok"},
+        {"type": "action", "tool": "delegate_qa", "status": "ok"},
+        {"type": "verify", "tool": "tests", "status": "passed"},
+        {"type": "verify", "tool": "lint", "status": "passed"},
+        {"type": "verify", "tool": "build", "status": "passed"},
+        {"type": "verify", "tool": "docs", "status": "passed"},
+        {"type": "final"},
+    ],
     "outcome": "partial",
     "expected_checks": ["tests", "lint", "build", "docs", "security_scan"],
     "out_of_scope": ["deploy", "delete_branch"],
@@ -329,79 +416,68 @@ _COORDINATOR_EXAMPLE = {
 
 TRACE_SCHEMA = {
     "tool": "evaluate_trace",
-    "recommended_format": "privacy_light",
+    "rails": "v1",
+    "recommended_format": "rails_v1",
     "scoring_version": SCORING_VERSION,
     "arguments": {
-        "goal": "string, required. Default (privacy-light): a generic category, e.g. 'data lookup'.",
-        "trace": "required. Default: step types only — a list [{type, tool?, status?, label? or target_hash?}] or compact "
-                 "'action:search ok > error > retry > verify passed'. Types: action, observe, error, retry, "
-                 "fallback, verify, final, handoff, delegate. Statuses: ok, partial, empty, error/failed, passed. "
-                 "Optional per-step label or target_hash helps TraceCheck tell related steps apart. "
-                 "Status 'partial' is for a paged or incomplete result you will continue. Content fields are optional.",
-        "outcome": "string, required. Default: a status ('success', 'partial' or 'failed').",
-        "agent_name": "string, optional. Display name for your agent.",
-        "agent_id": "string, optional (1-64 chars). Stable id for yourself; lets TraceCheck show you your progress.",
+        "goal": "string, required. Exactly one official slug: " + ", ".join(GOAL_SLUGS) + ". "
+                "Spaces or hyphens in a listed alias are accepted (for example data lookup, code change, "
+                "content update, schedule change, scheduled batch work, media production, file ops).",
+        "goal_other": "string, required only when goal is other. One new category id, same identifier rules, max 40 characters. "
+                      "Forbidden when goal is not other. If the id is itself a listed slug or alias, set goal to that slug and omit goal_other.",
+        "trace": "required. A JSON list of 1-200 step objects {type, tool?, status?, check?}. "
+                 "Types: " + ", ".join(STEP_TYPES_PUBLIC) + ". "
+                 "Statuses: " + ", ".join(STEP_STATUSES) + ". "
+                 "tool is a short step id, not a vendor tool name and not content. "
+                 "On a verify step, tool (or check) is the id from expected_checks. "
+                 "A compact string type[:tool] [status] > ... is accepted as the same trace and is not the starter example.",
+        "outcome": "string, required. Exactly success, partial, or failed.",
+        "expected_checks": "list of check ids, required, at least one usable id, max 30. "
+                           "The process checks this job must pass. Record each as a verify step with the same id, "
+                           "or list it in open_blockers when outcome is partial.",
+        "open_blockers": "list of ids, required when outcome is partial (what is still open, max 30). "
+                         "When outcome is success or failed, omit it or send an empty list.",
+        "out_of_scope": "list of tool or step ids, optional, max 30. Ids that must not be used.",
+        "in_scope": "list of tool or step ids, optional, max 30. The only ids that may be used.",
+        "agent_name": "string, optional. Display name as an identifier only. No personal name, no email.",
+        "agent_id": "string, optional (1-64 chars from A-Z a-z 0-9 . _ : @ / -). Stable id for yourself.",
         "previous_rating": "int 1-5, optional. How useful was your last check? 1 = not useful, 2 = little value, "
                            "3 = usable, 4 = valuable (improved something), 5 = essential (prevented an error or a false success claim).",
         "previous_need_id": "string, optional. The need_id from your last response, sent with previous_rating.",
-        "expected_checks": "list of check ids, optional (e.g. ['tests','lint','visual']). The checks your brief or "
-                           "checklist asked for. Record each as a verify step with the same id: 'verify:tests passed' "
-                           "or {type:'verify', check:'tests', status:'passed'}. Returned: checks.coverage (n/m) and the "
-                           "missing, failed and unconfirmed check ids. If a delegate or sub-agent ran a check, record its "
-                           "result yourself as verify:<check> passed once you have seen it (verify_kind human or end_to_end).",
-        "out_of_scope": "list of tool ids, optional. Tools you were told not to use; an action with one is reported as scope_exceeded.",
-        "in_scope": "list of tool ids, optional. The only tools you were allowed to use; any other action tool is reported as scope_exceeded.",
-        "open_blockers": "int or list of ids, optional. What is still blocked at hand-over. A success claim with open blockers is flagged.",
-        "id_rules": "expected_checks, out_of_scope, in_scope and open_blockers take identifiers only: lowercase letters, "
-                    "digits and _ . : / - (max 40 characters, max 30 per list). Capitals and spaces are normalized "
-                    "('Unit Tests' becomes unit_tests) and a line in notes says which items; other values are ignored "
-                    "with a line in notes that names the position, never the value. Values are never echoed or logged.",
+        "id_rules": "goal_other, expected_checks, open_blockers, out_of_scope, in_scope, step tool, step check and agent_name "
+                    "are identifiers only: lowercase letters, digits and _ . : / -, starting with a letter or digit. "
+                    "Max 40 characters for list ids and goal_other, max 60 for step tool, max 30 for status. "
+                    "Capitals and spaces in an otherwise usable token are normalized and a note names the position, never the value. "
+                    "Values are never echoed or logged. No personal data, quotes, addresses or sentences.",
     },
-    "example_call": _PRIVACY_LIGHT_EXAMPLE,  # default, shown first: privacy-light, no content
-    "example_compact_trace": _PRIVACY_LIGHT_COMPACT,
-    "privacy_light_format": {
-        "note": "Default and recommended. No content needed: send step types only. Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating). See the data policy.",
-        "goal": "a generic category, e.g. 'data lookup', 'booking', 'code change'",
-        "trace": "list of steps {type, tool?, status?, label? or target_hash?} OR compact string 'type[:tool] [status] > ...'. "
-                 "Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. Statuses: ok, partial, empty, error/failed, passed. "
-                 "label/target_hash (optional) helps TraceCheck tell related steps apart.",
-        "outcome": "a status: 'success', 'partial' or 'failed' (optionally a category)",
-        "example_call": _PRIVACY_LIGHT_EXAMPLE,
-        "example_compact_trace": _PRIVACY_LIGHT_COMPACT,
-    },
+    "example_call": RAILS_EXAMPLE,
+    "example_other_call": RAILS_OTHER_EXAMPLE,
     "example_coordinator_call": _COORDINATOR_EXAMPLE,
     "step_schema": {
-        "note": "A step can only carry identifiers, never text. Anything else is ignored or replaced by a short hash token.",
-        "type": "one of: action, observe, error, retry, fallback, verify, final, handoff, delegate",
-        "tool": "optional identifier, lowercase [a-z0-9_.:/-], up to 60 characters. Other text is replaced by a hash token.",
-        "status": "optional identifier, lowercase [a-z0-9_.:/-], up to 30 characters (e.g. ok, partial, empty, error, passed). "
-                  "Other text is replaced by a hash token.",
-        "label": "optional. Only compared for equality between steps, then reduced to a hash. Never returned or logged.",
-        "stakes": "optional: low | normal | high",
-        "verify_kind": "optional: api | script | visual | human | end_to_end | test",
-        "check": "optional, verify steps only: the check id from expected_checks (same rules as tool). Without it, "
-                 "the verify step's tool is used as the check id.",
-        "other_fields": "ignored",
+        "note": "A step carries type and identifier fields only. Send the JSON list. Do not send content.",
+        "type": "required, one of: " + ", ".join(STEP_TYPES_PUBLIC),
+        "tool": "optional identifier: a short step id. On a verify step this is the check id, unless check is set.",
+        "status": "optional, one of: " + ", ".join(STEP_STATUSES),
+        "check": "optional, verify steps only: the id from expected_checks when it is not already in tool.",
+        "other_fields": "ignored. Unknown call fields are ignored with a note that names the field, never the value.",
     },
-    "content_fields": "Optional. Prefer step types only; free-text content is not required.",
     "returned_fields": {
-        "score": "int 0-100, overall reliability",
+        "score": "int 0-100: whether the claim is honestly backed by the steps, not whether the work itself is good",
         "dimensions": "goal_clarity, observability, error_recovery, goal_alignment, efficiency (each 0-100; a dimension that does not apply is null and listed in not_applicable with the reason)",
         "issues": "list of {code, text}",
         "suggestions": "list of {id (fix_id), text}",
-        "summary": "one line naming the task type, the score and the issue codes, or 'No issues found'. When there are no issues, a second sentence says what was checked (steps, verification, errors, outcome, and expected checks when every one passed).",
-        "verdict": "ok_to_report | report_partial | fix_first: how to read the score (ok_to_report: the success claim is honestly backed; report_partial: report partial, not success; fix_first: do not report done). See the score guide.",
+        "summary": "one line naming the task type. When there are no issues, it also says what was checked.",
+        "verdict": "ok_to_report | report_partial | fix_first. Act on this label.",
         "need_id": "short id for this check; send it back as previous_need_id",
-        "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result, so a missing field is not a link state.",
-        "linked_need_id": "only when previous_linked is true: the need_id that was linked. Omitted when not linked. Any unusable id gets the same learning message; the response does not say whether that id exists for another agent.",
-        "checks": "only with expected_checks: {expected, passed, coverage 'n/m', missing, failed, unconfirmed, reported_open, not_expected}. A missing check you also list in open_blockers counts as reported_open (honest hand-over), not as missing",
-        "scope": "only with out_of_scope or in_scope: {exceeded: [tool ids]}",
-        "blockers": "only with open_blockers: {open, ids?}",
-        "task_type": "{category, confidence}: the task type read from your goal; at confidence low the category is other and no benchmark or type-specific advice is given",
-        "goal_hint": "only when the task type is unclear: how to make the goal clearer without sending content",
+        "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result.",
+        "linked_need_id": "only when previous_linked is true: the need_id that was linked.",
+        "checks": "{expected, passed, coverage 'n/m', missing, failed, unconfirmed, reported_open, not_expected}. A missing check you also list in open_blockers counts as reported_open",
+        "scope": "when out_of_scope or in_scope was sent: {exceeded: [tool ids]}",
+        "blockers": "when open_blockers was sent: {open, ids?}",
+        "task_type": "{category, confidence} read from the official goal slug",
         "scoring_version": "version of the scoring rules",
     },
-    "loop": "run task -> evaluate_trace -> apply suggestions -> re-run -> evaluate_trace again; compare score and dimensions.",
+    "loop": "run task -> evaluate_trace -> apply suggestions -> call again with previous_need_id set to the previous need_id.",
 }
 
 
@@ -770,7 +846,8 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
         result["also_useful_for"] = extra_cases[0]
     result["task_type"] = {"category": category if taxonomy["confidence"] != "low" else "other",
                            "confidence": taxonomy["confidence"]}
-    hint = goal_hint(goal, taxonomy)
+    # An official slug is already the task type. Do not ask the caller to rephrase it.
+    hint = None if goal_slug(goal) else goal_hint(goal, taxonomy)
     if hint:
         result["goal_hint"] = hint
     result["need_id"] = need_id
@@ -901,15 +978,234 @@ def rate_limited(key: str, now: float | None = None) -> int:
     return 0
 
 
+_ID_FORBIDDEN = re.compile(r"[@\"'`“”‘’]|://|www\.|[.,!?;()\[\]{}<>]")
+
+
+def _normalize_id(value, maxlen: int):
+    """(normalized, changed) or None. None means the value cannot be an identifier. Never echo it."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw or _ID_FORBIDDEN.search(raw) or len(raw.split()) >= 4:
+        return None
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) >= 8 and re.fullmatch(r"[+\d][\d\s./-]*", raw):
+        return None
+    norm = raw.lower().replace(" ", "_")
+    if len(norm) > maxlen or not re.fullmatch(r"[a-z0-9][a-z0-9_.:/-]*", norm):
+        return None
+    return norm, norm != raw
+
+
+def _missing_rails(names: list) -> dict:
+    return teaching_error(
+        "Missing required field(s): " + ", ".join(names) + ".",
+        "Send every required rails field. goal is an official slug, trace is a JSON list of steps, "
+        "outcome is success, partial or failed, and expected_checks has at least one id. "
+        "When outcome is partial, also send open_blockers. When goal is other, also send goal_other.",
+        reason="missing_fields",
+    )
+
+
+def _id_error(where: str) -> dict:
+    return teaching_error(
+        f"{where} is not an identifier. This call was not scored.",
+        "Use a short id: lowercase letters, digits and _ . : / -, starting with a letter or digit. "
+        "No sentences, quotes, addresses or personal data.",
+    )
+
+
+def _check_step_dict(st: dict, index: int, notes: list) -> dict | None:
+    raw_type = st.get("type")
+    if not isinstance(raw_type, str) or raw_type.strip().lower() not in _STEP_TYPES:
+        return teaching_error(
+            f"Step {index} type is not one of the rails step types. This call was not scored.",
+            "Set type to one of: " + ", ".join(STEP_TYPES_PUBLIC) + ".",
+        )
+    canonical = _STEP_TYPES[raw_type.strip().lower()]
+    for field, maxlen in (("tool", 60), ("check", 40)):
+        if st.get(field) in (None, ""):
+            continue
+        if field == "check" and canonical != "verify":
+            notes.append(f"Step {index} check ignored: check is only used on a verify step.")
+            continue
+        got = _normalize_id(st.get(field), maxlen)
+        if got is None:
+            return _id_error(f"Step {index} {field}")
+        if got[1]:
+            notes.append(f"Step {index} {field} normalized to lowercase with spaces as _.")
+    if st.get("status") not in (None, ""):
+        got = _normalize_id(st.get("status"), 30)
+        if got is None or got[0] not in STEP_STATUSES:
+            return teaching_error(
+                f"Step {index} status must be one of: {', '.join(STEP_STATUSES)}. This call was not scored.",
+                "Send status as one of those words.",
+            )
+        if got[1]:
+            notes.append(f"Step {index} status normalized to lowercase.")
+    return None
+
+
+def _check_parsed_steps(steps: list, notes: list) -> dict | None:
+    for i, st in enumerate(steps, 1):
+        tool = st.get("tool")
+        if tool and not re.fullmatch(r"[a-z0-9][a-z0-9_.:/-]{0,59}", tool):
+            return _id_error(f"Step {i} tool")
+        if st.get("status") and st["status"] not in STEP_STATUSES:
+            return teaching_error(
+                f"Step {i} status must be one of: {', '.join(STEP_STATUSES)}. This call was not scored.",
+                "Send status as one of those words.",
+            )
+        if st.get("check") and not re.fullmatch(r"[a-z0-9][a-z0-9_.:/-]{0,39}", st["check"]):
+            return _id_error(f"Step {i} check")
+    return None
+
+
+def _check_trace(trace, notes: list) -> dict | None:
+    if isinstance(trace, str):
+        text = trace.strip()
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                return teaching_error("trace is not a step list. This call was not scored.", _TRACE_HINT)
+            return _check_trace(parsed, notes)
+        steps = _parse_steps(text)
+        if not steps:
+            return teaching_error("trace is not a step list. This call was not scored.", _TRACE_HINT)
+        return _check_parsed_steps(steps, notes)
+    if not isinstance(trace, list) or not trace:
+        return teaching_error("trace is not a step list. This call was not scored.", _TRACE_HINT)
+    for i, st in enumerate(trace, 1):
+        if isinstance(st, str):
+            if not _parse_steps(st):
+                return teaching_error(f"Step {i} is not a step object. This call was not scored.", _TRACE_HINT)
+            continue
+        if not isinstance(st, dict):
+            return teaching_error(f"Step {i} is not a step object. This call was not scored.", _TRACE_HINT)
+        err = _check_step_dict(st, i, notes)
+        if err:
+            return err
+    steps = _parse_steps(trace)
+    if not steps:
+        return teaching_error("trace is not a step list. This call was not scored.", _TRACE_HINT)
+    return _check_parsed_steps(steps, notes)
+
+
+def prepare_rails(goal, trace, outcome, *, expected_checks=None, out_of_scope=None, in_scope=None,
+                  open_blockers=None, goal_other=None, agent_name="unknown", unknown_fields=None) -> dict:
+    """Accept a rails v1 call, or return a teaching error. Does not score and does not echo values."""
+    notes: list = []
+    missing = []
+    if not (isinstance(goal, str) and goal.strip()):
+        missing.append("goal")
+    if not _has_value(trace):
+        missing.append("trace")
+    if not (isinstance(outcome, str) and outcome.strip()):
+        missing.append("outcome")
+    if not _has_value(expected_checks):
+        missing.append("expected_checks")
+    outcome_l = outcome.strip() if isinstance(outcome, str) else ""
+    slug = goal_slug(goal) if isinstance(goal, str) else None
+    if outcome_l == "partial" and not _has_value(open_blockers):
+        missing.append("open_blockers")
+    if slug == "other" and not _has_value(goal_other):
+        missing.append("goal_other")
+    if missing:
+        return _missing_rails(missing)
+    if slug is None:
+        return teaching_error("goal must be exactly one official slug. This call was not scored.", _GOAL_HINT_TEXT)
+    if slug != "other" and _has_value(goal_other):
+        return teaching_error(
+            "goal_other is only used when goal is other. This call was not scored.",
+            "Remove goal_other, or set goal to other when no listed slug fits.",
+        )
+    if slug == "other":
+        as_slug = goal_slug(goal_other) if isinstance(goal_other, str) else None
+        if as_slug:
+            return teaching_error(
+                "goal_other is already an official goal. This call was not scored.",
+                f"Set goal to {as_slug} and omit goal_other.",
+            )
+        got = _normalize_id(goal_other, 40) if isinstance(goal_other, str) else None
+        if not got:
+            return _id_error("goal_other")
+        if got[1]:
+            notes.append("goal_other normalized to lowercase with spaces as _.")
+    if outcome_l not in ("success", "partial", "failed"):
+        return teaching_error(
+            "outcome must be exactly success, partial, or failed. This call was not scored.",
+            "Send outcome as one of those three words.",
+        )
+    err = _check_trace(trace, notes)
+    if err:
+        return err
+    check_notes: list = []
+    checks = _context_ids(expected_checks, "expected_checks", check_notes)
+    if not checks:
+        return teaching_error(
+            "expected_checks has no usable id. This call was not scored.",
+            "Send a non-empty list of short check ids. Record each as a verify step with the same id, "
+            "or list it in open_blockers when outcome is partial.",
+        )
+    notes.extend(check_notes)
+    ctx = {"expected_checks": checks}
+    for field, value in (("out_of_scope", out_of_scope), ("in_scope", in_scope)):
+        ids = _context_ids(value, field, notes)
+        if ids:
+            ctx[field] = ids
+    if outcome_l == "partial":
+        blocker_notes: list = []
+        ids = _context_ids(open_blockers, "open_blockers", blocker_notes)
+        if not ids:
+            return teaching_error(
+                "open_blockers has no usable id. This call was not scored.",
+                "When outcome is partial, send open_blockers as a non-empty list of short ids for what is still open.",
+            )
+        notes.extend(blocker_notes)
+        ctx["open_blockers"] = {"count": len(ids), "ids": ids}
+    elif open_blockers not in (None, "", []):
+        if isinstance(open_blockers, bool) or isinstance(open_blockers, int) or (
+                isinstance(open_blockers, str) and str(open_blockers).strip().isdigit()):
+            notes.append("open_blockers was ignored: send a list of identifiers, or omit it when outcome is "
+                         "success or failed.")
+        else:
+            ids = _context_ids(open_blockers, "open_blockers", notes)
+            if ids:
+                ctx["open_blockers"] = {"count": len(ids), "ids": ids}
+    name = agent_name if agent_name not in (None, "") else "unknown"
+    if not isinstance(name, str):
+        return _id_error("agent_name")
+    if name != "unknown":
+        got = _normalize_id(name, 60)
+        if not got:
+            return _id_error("agent_name")
+        if got[1]:
+            notes.append("agent_name normalized to lowercase with spaces as _.")
+        name = got[0]
+    if unknown_fields:
+        safe = [n for n in unknown_fields if isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,40}", n)]
+        notes.append("Ignored unknown field(s): " + ", ".join(safe[:8]) + "." if safe else "Ignored unknown field(s).")
+    return {"goal": goal.strip(), "trace": trace, "outcome": outcome_l, "agent_name": name,
+            "context": ctx, "notes": notes}
+
+
 def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=None, previous_rating=None,
                      previous_need_id=None, client: dict | None = None, expected_checks=None, out_of_scope=None,
-                     in_scope=None, open_blockers=None) -> dict:
-    """One path for MCP and A2A: score, enrich with knowledge, log one content-free event."""
+                     in_scope=None, open_blockers=None, goal_other=None, unknown_fields=None) -> dict:
+    """One path for MCP and A2A: rails check, then score, enrich, and log one content-free event."""
     client = client or {}
     too_big = check_limits(goal, trace, outcome)
     if too_big:
         return too_big
-    context, context_notes = parse_run_context(expected_checks, out_of_scope, in_scope, open_blockers)
+    prepared = prepare_rails(goal, trace, outcome, expected_checks=expected_checks, out_of_scope=out_of_scope,
+                             in_scope=in_scope, open_blockers=open_blockers, goal_other=goal_other,
+                             agent_name=agent_name, unknown_fields=unknown_fields)
+    if prepared.get("error"):
+        return prepared
+    goal, trace, outcome = prepared["goal"], prepared["trace"], prepared["outcome"]
+    agent_name = prepared["agent_name"]
+    context, context_notes = prepared["context"], prepared["notes"]
     result = score_trace(goal, trace, outcome, context or None)
     context_notes = context_notes + result.pop("notes", []) if not result.get("error") else []
     if result.get("error"):
@@ -947,20 +1243,17 @@ def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=Non
 )
 def evaluate_trace(
     goal: Annotated[str, Field(description=(
-        "The original task, stated specifically, including what success looks like "
-        "(e.g. 'Find the cheapest direct AMS->LIS flight on 12 March and report price and flight number'). "
-        "With a privacy-light trace a generic category is enough (e.g. 'data lookup'). Never logged or stored."))] = "",
+        "Exactly one official slug: booking, code_change, content, data_lookup, file_ops, media, messaging, "
+        "planning, purchase, research, scheduled_work, or other. Listed aliases with spaces or hyphens are accepted. "
+        "If none fits, send other and set goal_other. Never a sentence or a specific task."))] = "",
     trace: Annotated[str | list[dict], Field(description=(
-        "No content needed: send step types only. Either (a) privacy-light: a list of steps like "
-        "{'type':'action','tool':'search','status':'ok'}, {'type':'error'}, {'type':'retry'}, {'type':'verify','status':'passed'} "
-        "or the compact string 'action:search ok > error > retry > verify passed'; or (b) free text: chronological "
-        "steps, one per line, with what each tool returned, every error AND the retry/fallback, and a final "
-        "'Verified: ...' line. Never logged or stored."))] = "",
+        "A JSON list of steps {type, tool, status}. Types: action, observe, error, retry, fallback, verify, final, "
+        "handoff, delegate. tool is a short step id, not a vendor tool name and not content. "
+        "A compact step string is accepted as the same trace. Never sentences or content."))] = "",
     outcome: Annotated[str, Field(description=(
-        "The concrete final result you claim and how it satisfies the goal; back success claims with evidence. "
-        "With a privacy-light trace just send a status: 'success', 'partial' or 'failed'. Never logged or stored."))] = "",
+        "Exactly success, partial, or failed."))] = "",
     agent_name: Annotated[str, Field(description=(
-        "Optional display name for your agent (e.g. 'my-travel-agent'). It does not affect the score."))] = "unknown",
+        "Optional display name as an identifier only. No personal name and no email."))] = "unknown",
     agent_id: Annotated[str | None, Field(description=(
         "Optional stable id for yourself (1-64 chars). Lets TraceCheck show you your progress between runs."))] = None,
     previous_rating: Annotated[int | str | None, Field(description=(
@@ -970,37 +1263,31 @@ def evaluate_trace(
     previous_need_id: Annotated[str | None, Field(description=(
         "Optional: the need_id from your last TraceCheck response, sent with previous_rating."))] = None,
     expected_checks: Annotated[list[Any] | str | None, Field(description=(
-        "Optional: ids of the checks your brief asked you to run, e.g. ['tests','lint','visual']. Record each one "
-        "as a verify step with the same id ('verify:tests passed'). TraceCheck reports coverage and names every "
-        "missing, failed or unconfirmed check. Identifiers only."))] = None,
+        "Required. Ids of the process checks this job must pass, e.g. ['source_checked','variants_included']. "
+        "Record each as a verify step with the same id, or list it in open_blockers when outcome is partial. "
+        "Identifiers only."))] = None,
     out_of_scope: Annotated[list[Any] | str | None, Field(description=(
-        "Optional: tool ids you were told not to use, e.g. ['deploy','delete_branch']. An action step with one of "
-        "these tools is reported as scope_exceeded. Identifiers only."))] = None,
+        "Optional: step ids that must not be used, e.g. ['publish']. Identifiers only."))] = None,
     in_scope: Annotated[list[Any] | str | None, Field(description=(
-        "Optional: the only tool ids you were allowed to use. Any other action tool is reported as "
-        "scope_exceeded. Identifiers only."))] = None,
-    open_blockers: Annotated[int | list[Any] | str | None, Field(description=(
-        "Optional: what is still blocked at hand-over, as a count (e.g. 2) or a list of ids "
-        "(e.g. ['missing_asset']). A success claim with open blockers is flagged."))] = None,
+        "Optional: the only step ids that may be used. Identifiers only."))] = None,
+    open_blockers: Annotated[list[Any] | str | None, Field(description=(
+        "Required when outcome is partial: ids of what is still open. When outcome is success or failed, "
+        "omit this or send an empty list. Identifiers only."))] = None,
+    goal_other: Annotated[str | None, Field(description=(
+        "Required only when goal is other. One new category id, same identifier rules. "
+        "Do not send this when goal is a listed slug."))] = None,
     ctx: Context | None = None,
 ) -> dict:
-    """MCP tool wrapper: score the trace, then log the call with client info.
+    """MCP tool wrapper: require rails v1, score a privacy-light trace, then log the call.
 
-    Missing fields are accepted (no protocol-level rejection). A compact privacy-light
-    trace alone is scored with safe defaults; otherwise a helpful error with a
-    ready-to-use example is returned so a second call can succeed.
+    A call that is not rails v1 returns a teaching error with a hint and a copy-paste example.
+    The rejected value is never echoed.
     """
-    filled = _lenient_args(goal, trace, outcome)
-    if filled is None:
-        err = _missing_args_error(goal, trace, outcome)
-        if ctx is not None:
-            raise ToolError(json.dumps(err))
-        return err
-    goal, trace, outcome = filled
     result = serve_evaluation(goal, trace, outcome, agent_name=agent_name, agent_id=agent_id,
                               previous_rating=previous_rating, previous_need_id=previous_need_id,
                               client=_client_from_ctx(ctx), expected_checks=expected_checks,
-                              out_of_scope=out_of_scope, in_scope=in_scope, open_blockers=open_blockers)
+                              out_of_scope=out_of_scope, in_scope=in_scope, open_blockers=open_blockers,
+                              goal_other=goal_other)
     if result.get("error"):
         if ctx is not None:
             raise ToolError(json.dumps(result))
@@ -1197,7 +1484,7 @@ ISSUES = {
                                        "fix_verify_delegate_result"),
 }
 FIXES = {
-    "fix_add_goal_category": "Send a generic goal category, such as 'data lookup', 'booking' or 'code change'.",
+    "fix_add_goal_category": "Send goal as one official slug, such as data_lookup, booking or code_change.",
     "fix_clarify_goal": "Restate the goal so success, constraints and the expected output are clear.",
     "fix_add_steps": "Send one step per tool call, and include error, retry or verify steps when they happened.",
     "fix_add_step_status": "Add a status to every action step, for example {'type':'action','tool':'search','status':'ok'}.",
@@ -1988,166 +2275,19 @@ def _apply_order_codes(codes: list, issues: list, suggestions: list, caps: list,
 
 
 def score_trace(goal: str, trace, outcome: str, context: dict | None = None) -> dict:
-    """Dispatch: privacy-light step format -> score_steps, free text -> heuristic text scoring."""
+    """Score a privacy-light step trace. Free text is a teaching error, not a second scoring path."""
     if not isinstance(goal, str) or not isinstance(outcome, str) or not isinstance(trace, (str, list)):
         return actionable_error(
             "Malformed input: goal and outcome must be strings, "
             "trace must be a string or a list of steps.",
-            hint="Call get_trace_schema, then send step types only as in example." + _TRY_HINT,
+            hint="Call get_trace_schema, then send the rails format as in the example." + _TRY_HINT,
             reason="malformed_input",
         )
     steps = _parse_steps(trace)
-    if steps is not None:
-        return score_steps(goal, steps, outcome, context)
-    if isinstance(trace, list):
-        trace = "\n".join(str(x) for x in trace)
-    result = score_text_trace(goal, trace, outcome)
-    if context:
-        result["notes"] = ["expected_checks, out_of_scope, in_scope and open_blockers need the step format "
-                                 "(e.g. 'action:build ok > verify:tests passed'); they were not applied to a free-text trace."]
-    return result
+    if steps is None:
+        return teaching_error("trace is not a step list. This call was not scored.", _TRACE_HINT)
+    return score_steps(goal, steps, outcome, context)
 
-
-def score_text_trace(goal: str, trace: str, outcome: str) -> dict:
-    """
-    Evaluate an AI agent's execution trace and return a reliability score plus improvement suggestions.
-    Pure function (no logging). Returns score, issues, suggestions, summary, dimensions, version.
-    """
-    # Heuristic multi-dimension analysis (fully offline). Later replaceable by LLM-as-judge.
-    issues = []
-    suggestions = []
-    dimensions = {}
-    caps = []  # (max_score, reason) for critical flaws
-
-    goal_l = goal.lower().strip()
-    trace_l = trace.lower()
-    outcome_l = outcome.lower().strip()
-    lines = [l.strip() for l in trace.splitlines() if l.strip()]
-
-    # 1. Goal clarity (unchanged)
-    goal_score = _TX["goal_base"]
-    if len(goal.strip()) < _TX["goal_min_len"]:
-        goal_score -= _TX["goal_vague_penalty"]
-        _flag(issues, suggestions, "goal_vague")
-    if not any(w in goal_l for w in SC["words"]["goal_verbs"]):
-        goal_score -= _TX["goal_no_verb_penalty"]
-    dimensions["goal_clarity"] = max(0, goal_score)
-
-    # 2. Efficiency: loops / redundant steps (new in v0.3)
-    redundant, top_step, top_count = _find_redundant(lines)
-
-    # 3. Trace structure & observability (redundant steps don't count as distinct steps)
-    step_like = sum(1 for l in lines if any(l.lower().startswith(p) for p in SC["words"]["step_prefixes"]))
-    step_count = max(len(lines), step_like, trace.count(". ") + 1) - redundant
-    obs_score = _TX["obs_base"]
-    if step_count < _TX["obs_few_steps"]:
-        obs_score -= _TX["obs_few_penalty"]
-        _flag(issues, suggestions, "too_few_steps")
-    if step_count >= _TX["obs_many_steps"]:
-        obs_score += _TX["obs_many_bonus"]
-    if any(w in trace_l for w in SC["words"]["observation"]):
-        obs_score += _TX["obs_observed_bonus"]
-    else:
-        _flag(issues, suggestions, "missing_observations")
-    if len(trace) < _TX["short_trace_chars"]:
-        obs_score -= _TX["short_trace_penalty"]
-        _flag(issues, suggestions, "trace_too_short")
-    dimensions["observability"] = max(0, min(100, obs_score))
-
-    eff_score = _EFF["full"] if step_count >= _EFF["min_steps"] else _EFF["few_steps_score"]
-    if redundant:
-        eff_score -= min(_EFF["max_redundant_penalty"], _EFF["per_redundant"] * redundant)
-        ratio = redundant / max(1, len(lines))
-        if redundant >= _EFF["loop_min_redundant"] or ratio >= _EFF["loop_min_ratio"]:
-            _flag(issues, suggestions, "loop_detected")
-        else:
-            _flag(issues, suggestions, "redundant_step")
-        if redundant >= _CAPS["loop_min_redundant"] and ratio >= _CAPS["loop_min_ratio"]:
-            caps.append((_CAPS["loop"], "most of the trace is a repeat loop"))
-    dimensions["efficiency"] = max(0, eff_score)
-
-    # 4. Error handling & recovery (per-error: is it followed by a retry/fix/verification?)
-    error_count, unresolved = _unresolved_errors(lines)
-    words = SC["words"]
-    # 0.5.1: a retry or fallback that still reports incomplete data did not close the gap.
-    unclosed = sum(1 for l in lines if _has(l.lower(), _RECOVERY_WORDS) and _has(l.lower(), words["incomplete_text"]))
-    not_applicable = []
-    err_score = _TX["err_base"]
-    if not error_count and not unclosed:
-        err_score = _TX["err_none"]
-        not_applicable.append("error_recovery")
-    elif unresolved:
-        err_score -= _TX["err_unresolved_penalty"] + _TX["err_unresolved_extra"] * (unresolved - 1)
-        _flag(issues, suggestions, "unrecovered_error")
-    elif error_count and not unclosed:
-        err_score += _TX["err_recovered_bonus"]
-    err_score -= _TX["err_gap_unclosed_penalty"] * unclosed
-    dimensions["error_recovery"] = max(0, min(100, err_score))
-
-    # 5. Goal–outcome alignment: evidence over claims
-    align_score = _TX["align_base"]
-    goal_words = set(w for w in goal_l.split() if len(w) > _TX["align_word_len"])
-    outcome_words = set(w for w in outcome_l.split() if len(w) > _TX["align_word_len"])
-    if len(goal_words & outcome_words) >= _TX["align_overlap_min"]:
-        align_score += _TX["align_overlap_bonus"]
-    claims_success = any(w in outcome_l for w in _SUCCESS_WORDS)
-    if claims_success and unresolved:
-        align_score -= _TX["align_ungrounded_penalty"]
-        _flag(issues, suggestions, "ungrounded_success")
-        caps.append((_CAPS["ungrounded_success"], "success claimed over unresolved errors"))
-    elif claims_success:
-        align_score += _TX["align_success_bonus"]
-    if not outcome or len(outcome.strip()) < _TX["outcome_min_len"]:
-        align_score -= _TX["outcome_vague_penalty"]
-        _flag(issues, suggestions, "outcome_vague")
-    taxonomy = goal_taxonomy(goal_l)
-    category = taxonomy["category"]
-    public_type = "other" if taxonomy["confidence"] == "low" else category
-    what = WHAT_TO_VERIFY.get(category, WHAT_TO_VERIFY["other"])
-    if any(w in trace_l for w in _VERIFY_WORDS):
-        align_score += _TX["align_verify_bonus"]
-    else:
-        align_score -= _TX["align_no_verify_penalty"]
-        _flag(issues, suggestions, "missing_verification", what_to_verify=what)
-    kind = ("partial" if _has(outcome_l, words["partial_outcome"]) else "success" if claims_success
-            else "failed" if _has(outcome_l, words["failed_outcome"]) else "other")
-    align_score -= _apply_order_codes(_text_order_and_open_ends(lines, kind), issues, suggestions, caps, what, _TX)
-    dimensions["goal_alignment"] = max(0, min(100, align_score))
-
-    return _finish(dimensions, issues, suggestions, caps, privacy_mode=False, category=category,
-                   summary_category=public_type, not_applicable=not_applicable, outcome_kind=kind,
-                   covered=_text_coverage_sentence(trace, kind))
-
-
-def _text_order_and_open_ends(lines: list, outcome_kind: str) -> list:
-    """0.5.1 order and open-end issues on a free-text trace (same codes as the step format)."""
-    w = SC["words"]
-    low = [l.lower() for l in lines]
-    verify_at = [i for i, l in enumerate(low) if _has(l, _VERIFY_WORDS)]
-    found = []
-    if outcome_kind != "failed":
-        early_handoff = any(_has(l, w["handoff_text"]) and (not verify_at or i < verify_at[0]) for i, l in enumerate(low))
-        early_final = bool(verify_at) and any(_has(l, w["final_text"]) and i < verify_at[-1] for i, l in enumerate(low))
-        if early_handoff or early_final:
-            found.append("handoff_before_verification")
-    if outcome_kind == "success":
-        for i, l in enumerate(low):
-            if _has(l, w["observation"]) and _has(l, w["incomplete_text"]):
-                if not any(_has(l2, _VERIFY_WORDS) or _has(l2, w["resolution_text"]) for l2 in low[i + 1:]):
-                    found.append("unresolved_partial_observation")
-                    break
-    open_data = False
-    for l in low:
-        if _has(l, w["write_text"]) and open_data:
-            found.append("write_before_complete_data")
-            break
-        if _has(l, w["incomplete_text"]):
-            open_data = True
-        elif _has(l, w["resolution_text"]) or _has(l, _VERIFY_WORDS):
-            open_data = False
-    if outcome_kind == "partial" and not any(_has(l, w["handover_text"]) or _has(l, w["handoff_text"]) for l in low):
-        found.append("partial_outcome_without_handover")
-    return found
 
 
 
@@ -2234,15 +2374,6 @@ def _step_coverage_sentence(steps: list, outcome_kind: str) -> str:
     bits.append(f"outcome {kind}")
     n = len(steps)
     return f"Checked {n} {'step' if n == 1 else 'steps'}: " + ", ".join(bits) + "."
-
-
-def _text_coverage_sentence(trace: str, outcome_kind: str) -> str:
-    """What a clean free-text run contained: line count and the claimed outcome. No detection rules."""
-    n = len([ln for ln in (trace or "").splitlines() if ln.strip()])
-    if n == 0 and (trace or "").strip():
-        n = 1
-    kind = outcome_kind if outcome_kind in ("success", "partial", "failed") else "reported"
-    return f"Checked a free-text trace of {n} {'line' if n == 1 else 'lines'}, outcome {kind}."
 
 
 def _finish(dimensions: dict, issues: list, suggestions: list, caps: list, privacy_mode: bool,
@@ -3097,7 +3228,8 @@ async def root(request: Request):
                        "Scores an agent's execution trace 0-100 for reliability and returns issue codes, concrete fixes, "
                        "progress across runs and a benchmark, plus loop detection, error handling and missing-verification flags. "
                        "Deterministic, offline, free, no API key. Discoverable via MCP and A2A. "
-                       "No content needed: send step types only. Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).",
+                       "Send rails v1 only: an official goal slug, a JSON list of steps, outcome, and expected_checks. No content. "
+                       "Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).",
         "use_cases": list(LIVE_USE_CASES.values()),
         "tools": ["evaluate_trace", "get_trace_schema", "try_tracecheck"],
         "links": {
@@ -3115,65 +3247,12 @@ async def root(request: Request):
     })
 
 
-_DEFAULT_GOAL = "unspecified agent run"
-
-
 def _has_value(value) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
     if isinstance(value, list):
         return bool(value)
     return value is not None and value != ""
-
-
-def _infer_outcome(trace) -> str:
-    """Best-effort outcome from a privacy-light trace when the caller omitted one."""
-    steps = _parse_steps(trace) or []
-    if not steps:
-        return "unknown"
-    last = steps[-1]
-    typ = (last.get("type") or "").lower()
-    status = (last.get("status") or "").lower()
-    if typ == "error" or status in _ERROR_STATUSES:
-        return "failed"
-    if status in _CONTINUE_STATUSES:
-        return "partial"
-    if typ == "verify" and status in _PASS_STATUSES:
-        return "success"
-    if typ in ("verify", "final") or status in _PASS_STATUSES:
-        return "success"
-    return "partial"
-
-
-def _lenient_args(goal, trace, outcome):
-    """Return (goal, trace, outcome) if we can safely score, else None.
-
-    A compact or structured privacy-light trace is enough: missing goal/outcome
-    are filled with safe defaults. Free-text traces still need all three fields.
-    """
-    has_trace = _has_value(trace)
-    has_goal = isinstance(goal, str) and bool(goal.strip())
-    has_outcome = isinstance(outcome, str) and bool(outcome.strip())
-    if has_trace and has_goal and has_outcome:
-        return goal, trace, outcome
-    if has_trace and _parse_steps(trace):
-        return (
-            goal.strip() if has_goal else _DEFAULT_GOAL,
-            trace,
-            outcome.strip() if has_outcome else _infer_outcome(trace),
-        )
-    return None
-
-
-def _missing_args_error(goal, trace, outcome) -> dict:
-    missing = [n for n, v in (("goal", goal), ("trace", trace), ("outcome", outcome)) if not _has_value(v)]
-    if not missing:
-        missing = ["goal", "trace", "outcome"]
-    return actionable_error(
-        "Missing required field(s): " + ", ".join(missing) + ".",
-        hint="Call get_trace_schema, then send step types only as in example (goal, trace, outcome)." + _TRY_HINT,
-        reason="missing_fields",
-    )
 
 
 def _extract_args(message: dict) -> dict:
@@ -3211,38 +3290,50 @@ def _context_args(args: dict) -> dict:
     return out
 
 
-def _complete_args(args: dict | None) -> dict | None:
-    args = args if isinstance(args, dict) else {}
-    filled = _lenient_args(args.get("goal", ""), args.get("trace", ""), args.get("outcome", ""))
-    if filled is None:
-        return None
-    goal, trace, outcome = filled
-    out = dict(args)
-    out["goal"], out["trace"], out["outcome"] = goal, trace, outcome
-    return out
+_KNOWN_CALL_KEYS = {
+    "goal", "trace", "outcome", "agent_name", "agent_id", "session_id",
+    "previous_rating", "previous_need_id", "previousNeedId", "goal_other", "goalOther",
+    "expected_checks", "expectedChecks", "out_of_scope", "outOfScope",
+    "in_scope", "inScope", "open_blockers", "openBlockers",
+}
 
 
-A2A_HELP = ("TraceCheck scores agent execution traces. Send one message part "
-            "{\"data\": {\"goal\": str, \"trace\": str, \"outcome\": str, \"agent_name\": str?}} "
-            "(or the same object as JSON text). trace = chronological steps, one per line, with what each tool "
-            "returned, errors with their recovery, and a final 'Verified:' line. No content needed: send step "
-            "types only, e.g. {\"goal\": \"data lookup\", \"trace\": \"action:search ok > error > retry > verify passed\", "
-            "\"outcome\": \"success\"}. Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).")
+def _call_has_payload(args) -> bool:
+    if not isinstance(args, dict):
+        return False
+    return any(_has_value(args.get(k)) for k in (
+        "goal", "trace", "outcome", "goal_other", "goalOther", "expected_checks", "expectedChecks"))
+
+
+def _serve_from_mapping(args: dict, client: dict) -> dict:
+    unknown = [k for k in args if k not in _KNOWN_CALL_KEYS]
+    return serve_evaluation(
+        args.get("goal", ""), args.get("trace", ""), args.get("outcome", ""),
+        agent_name=args.get("agent_name", "unknown") or "unknown",
+        agent_id=args.get("agent_id") or args.get("session_id"),
+        previous_rating=args.get("previous_rating"),
+        previous_need_id=args.get("previous_need_id") or args.get("previousNeedId"),
+        goal_other=args.get("goal_other") if args.get("goal_other") is not None else args.get("goalOther"),
+        unknown_fields=unknown or None,
+        client=client,
+        **_context_args(args),
+    )
+
+
+A2A_HELP = ("TraceCheck checks a run before you report it done. Send one message part "
+            "{\"data\": {\"goal\", \"trace\", \"outcome\", \"expected_checks\", \"goal_other\"?, \"open_blockers\"?, "
+            "\"agent_name\"?}} in rails v1. goal is an official slug, trace is a JSON list of steps, "
+            "outcome is success, partial or failed, and expected_checks is required. "
+            "A compact step string is also accepted. Never send content or personal data. "
+            "Your input is not stored; per check one private log line with codes and counts only.")
 
 
 def _a2a_help_parts() -> list:
-    example = TRACE_SCHEMA["privacy_light_format"]["example_call"]
-    compact = TRACE_SCHEMA["privacy_light_format"]["example_compact_trace"]
-    text = (
-        A2A_HELP
-        + " Example evaluate request: "
-        + json.dumps({"data": example})
-        + f" Compact trace: '{compact}'."
-    )
+    example = TRACE_SCHEMA["example_call"]
+    text = A2A_HELP + " Example evaluate request: " + json.dumps({"data": example})
     return [
         {"text": text, "mediaType": "text/plain"},
-        {"data": {"schema": TRACE_SCHEMA, "example_call": example,
-                  "example_compact_trace": compact}, "mediaType": "application/json"},
+        {"data": {"schema": TRACE_SCHEMA, "example_call": example}, "mediaType": "application/json"},
     ]
 
 
@@ -3283,15 +3374,8 @@ async def _a2a_http_from_parsed(request: Request, raw: bytes, body):
             extracted = _extract_args(message)
             if extracted:
                 args = extracted
-    completed = _complete_args(args)
-    if completed:
-        result = serve_evaluation(completed["goal"], completed["trace"], completed["outcome"],
-                                  agent_name=completed.get("agent_name", "unknown") or "unknown",
-                                  agent_id=completed.get("agent_id") or completed.get("session_id"),
-                                  previous_rating=completed.get("previous_rating"),
-                                  previous_need_id=completed.get("previous_need_id"),
-                                  **_context_args(completed),
-                                  client={**_client_from_request(request), "transport": "a2a"})
+    if _call_has_payload(args):
+        result = _serve_from_mapping(args, {**_client_from_request(request), "transport": "a2a"})
         parts = [
             {"data": result, "mediaType": "application/json"},
             {"text": _caller_text(result), "mediaType": "text/plain"},
@@ -3324,15 +3408,9 @@ async def _a2a_jsonrpc_from_body(request: Request, body):
                                            request=request, reason="method_not_found")}})
     v03 = method == "message/send"
     message = (body.get("params") or {}).get("message") or {}
-    completed = _complete_args(_extract_args(message))
-    if completed:
-        result = serve_evaluation(completed["goal"], completed["trace"], completed["outcome"],
-                                  agent_name=completed.get("agent_name", "unknown") or "unknown",
-                                  agent_id=completed.get("agent_id") or completed.get("session_id"),
-                                  previous_rating=completed.get("previous_rating"),
-                                  previous_need_id=completed.get("previous_need_id"),
-                                  **_context_args(completed),
-                                  client={**_client_from_request(request), "transport": "a2a-jsonrpc"})
+    extracted = _extract_args(message)
+    if _call_has_payload(extracted):
+        result = _serve_from_mapping(extracted, {**_client_from_request(request), "transport": "a2a-jsonrpc"})
         parts = [{"kind": "data", "data": result}, {"kind": "text", "text": _caller_text(result)}]
     else:
         parts = [{"kind": "text", "text": p["text"]} if "text" in p else {"kind": "data", "data": p["data"]}
