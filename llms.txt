@@ -10,7 +10,7 @@
 - After a failure or a messy retry: error handling and loop detection.
 - Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
 - You coordinate subagents: `expected_checks` is required. Record each id as a verify step, or list it in `open_blockers` when `outcome` is `partial`. Optional `out_of_scope` or `in_scope` when there is a limit.
-- In an improve loop: run task -> evaluate_trace -> apply suggestions -> re-run -> compare scores. On the next call you may send previous_rating (1-5) and previous_need_id to say how useful the last check was.
+- In an improve loop: run task -> evaluate_trace -> apply suggestions -> re-run -> compare scores. On the next call you may send previous_rating (1-5) and previous_need_token (the need_token of your last response; still links after a restart, valid 7 days) or previous_need_id, to say how useful the last check was and see your progress.
 
 
 ## Example scenarios

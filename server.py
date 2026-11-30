@@ -10,7 +10,9 @@ from mcp.server import MCPServer  # mcp SDK >= 2.x (MCPServer replaced FastMCP)
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 import atexit
+import base64
 import hashlib
+import hmac
 import html
 import json
 import logging
@@ -315,6 +317,7 @@ TRACE_SCHEMA = {
         "previous_rating": "int 1-5, optional. How useful was your last check? 1 = not useful, 2 = little value, "
                            "3 = usable, 4 = valuable (improved something), 5 = essential (prevented an error or a false success claim).",
         "previous_need_id": "string, optional. The need_id from your last response, sent with previous_rating.",
+        "previous_need_token": "string, optional. The need_token from your last response; links even after a restart (7 days).",
         "id_rules": "goal_other, expected_checks, open_blockers, out_of_scope, in_scope, step tool, step check and agent_name "
                     "are identifiers only: lowercase letters, digits and _ . : / -, starting with a letter or digit. "
                     "Max 40 characters for list ids and goal_other, max 60 for step tool, max 30 for status. "
@@ -340,6 +343,7 @@ TRACE_SCHEMA = {
         "summary": "one line naming the task type. When there are no issues, it also says what was checked.",
         "verdict": "ok_to_report | report_partial | fix_first. Act on this label.",
         "need_id": "short id for this check; send it back as previous_need_id",
+        "need_token": "signed follow-up token for this check; send it back as previous_need_token to link the next check even after a restart (valid 7 days)",
         "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result.",
         "linked_need_id": "only when previous_linked is true: the need_id that was linked.",
         "checks": "{expected, passed, coverage 'n/m', missing, failed, unconfirmed, reported_open, not_expected}. A missing check you also list in open_blockers counts as reported_open",
@@ -465,6 +469,75 @@ def _remember(store: OrderedDict, key: str, value: dict) -> None:
         store.popitem(last=False)
 
 
+# Signed follow-up token (need_token): the previous check travels with the agent, so a follow-up still links after
+# a restart. Nothing is stored for it. It carries only public result fields (need_id, hashed agent_id, task type,
+# score, issue codes, fix ids, issue time) and an HMAC so it cannot be changed. Valid NEED_TOKEN_TTL seconds.
+NEED_TOKEN_TTL = 7 * 24 * 3600
+_NEED_TOKEN_PREFIX = "nt1."
+_NEED_TOKEN_MAX = 2000
+
+
+def _need_token_keys() -> list[bytes]:
+    keys = []
+    for var in ("TRACECHECK_NEED_TOKEN_SECRET", "TRACECHECK_NEED_TOKEN_SECRET_OLD"):
+        v = os.environ.get(var, "")
+        if len(v) >= 32:
+            keys.append(v.encode())
+    return keys
+
+
+def _b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _b64u_dec(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def issue_need_token(mem: dict, now: float | None = None) -> str | None:
+    keys = _need_token_keys()
+    if not keys:
+        return None
+    payload = {"n": mem["need_id"], "a": mem["agent_id"], "c": mem["category"], "s": mem["score"],
+               "k": list(mem["codes"])[:30], "f": list(mem["fix_ids"])[:20], "t": int(now if now is not None else time.time())}
+    body = _NEED_TOKEN_PREFIX + _b64u(json.dumps(payload, separators=(",", ":")).encode())
+    sig = hmac.new(keys[0], body.encode(), hashlib.sha256).digest()[:16]
+    return body + "." + _b64u(sig)
+
+
+def verify_need_token(token, now: float | None = None) -> tuple[dict | None, str]:
+    """Return (memory dict, "") for a valid token, else (None, reason): disabled, malformed, signature, expired."""
+    keys = _need_token_keys()
+    if not keys:
+        return None, "disabled"
+    if not isinstance(token, str) or len(token) > _NEED_TOKEN_MAX or not token.startswith(_NEED_TOKEN_PREFIX):
+        return None, "malformed"
+    body, _, sig = token.strip().rpartition(".")
+    try:
+        got = _b64u_dec(sig)
+        payload = json.loads(_b64u_dec(body[len(_NEED_TOKEN_PREFIX):]))
+    except (ValueError, TypeError):
+        return None, "malformed"
+    if not any(hmac.compare_digest(got, hmac.new(k, body.encode(), hashlib.sha256).digest()[:16]) for k in keys):
+        return None, "signature"
+    try:
+        mem = {"need_id": str(payload["n"]), "agent_id": str(payload["a"]), "category": str(payload["c"]),
+               "score": int(payload["s"]), "codes": [str(c) for c in payload["k"]],
+               "fix_ids": [str(f) for f in payload["f"]], "issued": int(payload["t"])}
+    except (KeyError, TypeError, ValueError):
+        return None, "malformed"
+    if not _NEED_ID_RE.match(mem["need_id"]):
+        return None, "malformed"
+    if (now if now is not None else time.time()) - mem["issued"] > NEED_TOKEN_TTL:
+        return None, "expired"
+    return mem, ""
+
+
+_NEED_TOKEN_ERROR = ("previous_need_token is not valid or has expired. This call was not scored.",
+                     "Send the need_token from your last response (valid for 7 days, same agent_name or agent_id), "
+                     "or omit previous_need_token.")
+
+
 def load_serving() -> dict:
     """Public, aggregated knowledge (fix rankings, net benchmarks). Missing or broken file -> empty."""
     try:
@@ -550,6 +623,10 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
     # 0.6.1 (L-009): an id of another agent gets the same answer as an unknown or expired id.
     requested = optional.get("previous_need_id")
     prev, lost, linked_id = None, False, None
+    via_token = False
+    token_mem = optional.get("token_prev")
+    if token_mem is not None:  # verified signed token, same agent: wins over the in-memory lookup
+        prev, linked_id, via_token, requested = token_mem, token_mem["need_id"], True, None
     if requested:
         stored = _NEED_MEMORY.get(requested)
         if stored is not None and stored.get("agent_id") == agent_id:
@@ -561,7 +638,7 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
         prev = _AGENT_LAST.get(agent_id)
     if prev and prev.get("agent_id") == agent_id:
         same = prev.get("category") == category
-        via = "previous_need_id" if linked_id else "agent_id (your last check)"
+        via = "previous_need_token" if via_token else "previous_need_id" if linked_id else "agent_id (your last check)"
         progress = {
             "previous_need_id": prev.get("need_id"),
             "previous_score": prev["score"],
@@ -605,7 +682,8 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
         result["linked_need_id"] = linked_id
     result["agent_id"] = agent_id
     result["rating_request"] = ("Optional: on your next evaluate_trace call add previous_rating (1-5) and "
-                                f"previous_need_id='{need_id}'. " +
+                                f"previous_need_id='{need_id}' (or previous_need_token: the need_token of this response, "
+                                "which still links after a restart). " +
                                 ", ".join(f"{k} = {v}" for k, v in RATING_SCALE.items()) + ".")
     if "previous_rating" in optional:
         result["rating_received"] = optional["previous_rating"]
@@ -615,6 +693,9 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
            "fix_ids": [s["id"] for s in result["suggestions"]]}
     _remember(_NEED_MEMORY, need_id, mem)
     _remember(_AGENT_LAST, agent_id, mem)
+    token = issue_need_token(mem)
+    if token:
+        result["need_token"] = token
     return result
 
 
@@ -940,7 +1021,7 @@ def prepare_rails(goal, trace, outcome, *, expected_checks=None, out_of_scope=No
 
 
 def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=None, previous_rating=None,
-                     previous_need_id=None, client: dict | None = None, expected_checks=None, out_of_scope=None,
+                     previous_need_id=None, previous_need_token=None, client: dict | None = None, expected_checks=None, out_of_scope=None,
                      in_scope=None, open_blockers=None, goal_other=None, unknown_fields=None) -> dict:
     """One path for MCP and A2A: rails check, then score, enrich, and log one content-free event."""
     client = client or {}
@@ -952,6 +1033,13 @@ def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=Non
                              agent_name=agent_name, unknown_fields=unknown_fields)
     if prepared.get("error"):
         return prepared
+    token_mem, token_note = None, None
+    if previous_need_token not in (None, ""):
+        token_mem, why = verify_need_token(previous_need_token)
+        if why == "disabled":
+            token_note = "previous_need_token ignored: follow-up tokens are not enabled on this server; previous_need_id still works."
+        elif token_mem is None:
+            return teaching_error(*_NEED_TOKEN_ERROR, reason="invalid_need_token")
     goal, trace, outcome = prepared["goal"], prepared["trace"], prepared["outcome"]
     agent_name = prepared["agent_name"]
     context, context_notes = prepared["context"], prepared["notes"]
@@ -964,8 +1052,17 @@ def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=Non
     wait = rate_limited(aid)
     if wait:
         return rate_limit_error(scope="agent", wait=wait)
+    if token_mem is not None:
+        if token_mem["agent_id"] != aid:  # same answer as an invalid token (L-009: no hint about other agents)
+            return teaching_error(*_NEED_TOKEN_ERROR, reason="invalid_need_token")
+        optional["token_prev"] = token_mem
+        if optional.get("previous_need_id") not in (None, token_mem["need_id"]):
+            notes.append("previous_need_id ignored: previous_need_token was used.")
+        optional["previous_need_id"] = token_mem["need_id"]
+    if token_note:
+        notes.append(token_note)
     prev_known = aid in _AGENT_LAST
-    prev_mem = _NEED_MEMORY.get(optional.get("previous_need_id") or "") or {}
+    prev_mem = token_mem or _NEED_MEMORY.get(optional.get("previous_need_id") or "") or {}
     result = enrich_result(result, goal=goal, agent_id=aid, optional=optional, notes=notes)
     if context_notes:
         result["notes"] = context_notes + result.get("notes", [])
@@ -1011,6 +1108,9 @@ def evaluate_trace(
         "or a false success claim)."))] = None,
     previous_need_id: Annotated[str | None, Field(description=(
         "Optional: the need_id from your last TraceCheck response, sent with previous_rating."))] = None,
+    previous_need_token: Annotated[str | None, Field(description=(
+        "Optional: the need_token from your last TraceCheck response. Links the follow-up even after a restart; "
+        "valid for 7 days. An invalid or expired token is an error, so omit it if unsure."))] = None,
     expected_checks: Annotated[list[Any] | str | None, Field(description=(
         "Required. Ids of the process checks this job must pass, e.g. ['source_checked','variants_included']. "
         "Record each as a verify step with the same id, or list it in open_blockers when outcome is partial. "
@@ -1034,7 +1134,7 @@ def evaluate_trace(
     """
     result = serve_evaluation(goal, trace, outcome, agent_name=agent_name, agent_id=agent_id,
                               previous_rating=previous_rating, previous_need_id=previous_need_id,
-                              client=_client_from_ctx(ctx), expected_checks=expected_checks,
+                              previous_need_token=previous_need_token, client=_client_from_ctx(ctx), expected_checks=expected_checks,
                               out_of_scope=out_of_scope, in_scope=in_scope, open_blockers=open_blockers,
                               goal_other=goal_other)
     if result.get("error"):
@@ -1649,6 +1749,7 @@ _ARGUMENT_SHAPES = {
     "agent_id": "a string of 1-64 characters",
     "previous_rating": "an integer from 1 to 5",
     "previous_need_id": "a string (the need_id from your last response)",
+    "previous_need_token": "a string (the need_token from your last response)",
     "expected_checks": "a list of short identifiers, e.g. ['tests', 'lint']",
     "out_of_scope": "a list of short tool identifiers, e.g. ['deploy']",
     "in_scope": "a list of short tool identifiers, e.g. ['search']",
@@ -2018,7 +2119,8 @@ def _context_args(args: dict) -> dict:
 
 _KNOWN_CALL_KEYS = {
     "goal", "trace", "outcome", "agent_name", "agent_id", "session_id",
-    "previous_rating", "previous_need_id", "previousNeedId", "goal_other", "goalOther",
+    "previous_rating", "previous_need_id", "previousNeedId", "previous_need_token", "previousNeedToken",
+    "goal_other", "goalOther",
     "expected_checks", "expectedChecks", "out_of_scope", "outOfScope",
     "in_scope", "inScope", "open_blockers", "openBlockers",
 }
@@ -2039,6 +2141,7 @@ def _serve_from_mapping(args: dict, client: dict) -> dict:
         agent_id=args.get("agent_id") or args.get("session_id"),
         previous_rating=args.get("previous_rating"),
         previous_need_id=args.get("previous_need_id") or args.get("previousNeedId"),
+        previous_need_token=args.get("previous_need_token") or args.get("previousNeedToken"),
         goal_other=args.get("goal_other") if args.get("goal_other") is not None else args.get("goalOther"),
         unknown_fields=unknown or None,
         client=client,
