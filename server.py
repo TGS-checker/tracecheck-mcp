@@ -3,7 +3,7 @@
 Rails v1 is the only evaluate_trace contract: an official goal slug, a step list,
 an outcome, and expected_checks. This process checks that shape, then asks the
 private scoring package for a result when that package is installed. A checkout
-of this repository alone does not score. scoring_version 0.6.2.
+of this repository alone does not score. scoring_version 0.6.3.
 """
 
 from mcp.server import MCPServer  # mcp SDK >= 2.x (MCPServer replaced FastMCP)
@@ -38,7 +38,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 VERSION = "0.7.0"
-SCORING_VERSION = "0.6.2"
+SCORING_VERSION = "0.6.3"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
