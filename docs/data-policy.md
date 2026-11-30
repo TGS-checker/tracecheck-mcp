@@ -10,6 +10,7 @@ This page says exactly what the hosted service (`https://tracecheck-mcp.onrender
 - **Logged: codes and counts only.** For each check we privately keep one log line with the fields listed below. Per step we also keep a coarse role, such as reading, writing, sending, paying, deploying or delegating. We use these lines only to improve the checks and never share or sell them.
 - **Retention:** codes and counts are kept indefinitely; the link to your `agent_id` is removed after 12 months.
 - A step can only carry identifiers. In `tool`, `status` and `label` anything that is not an identifier is replaced by a short hash token before scoring, and labels are always reduced to a hash. Other fields are ignored.
+- **Follow-up token (`need_token`).** Each result includes a signed token with only fields you already received (need_id, your pseudonymous agent_id, task type, score, issue codes, fix ids) and the time it was issued. You can send it back on your next check to link the two. TraceCheck stores nothing for it; it expires after 7 days.
 - Free-text traces are accepted for compatibility, are scored in memory and are not logged. Prefer step types.
 
 ## The exact log line today (v0.6.x, event schema 2)
