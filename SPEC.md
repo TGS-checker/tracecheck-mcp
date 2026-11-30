@@ -64,7 +64,7 @@ Output is English. A sentence, a free-text trace, or any other value that is not
 | `notes[]` | Optional fields that were ignored, with what to send instead. |
 | `summary` | One line: the score, the task type, the dimensions, and the issue codes or `No issues found`. Since 0.6.5 the task type is named in this line, so two different jobs are not the same sentence. On a run with no issues, a second sentence says what was checked (steps, verification, errors, outcome, and expected checks when every one passed). |
 | `privacy_mode`, `version`, `scoring_version` | As named. |
-| `checks` | Only with `expected_checks` (0.5.5): `{expected, passed, coverage "n/m", missing[], failed[], unconfirmed[], reported_open[], not_expected[]}`. A failed check that passed later counts as passed. A missing check that you also list in `open_blockers` is `reported_open`. |
+| `checks` | Only with `expected_checks` (0.5.5): `{expected, passed, coverage "n/m", missing[], failed[], unconfirmed[], reported_open[], not_expected[]}`. A failed check that passed later counts as passed. A missing check that you also list in `open_blockers` is `reported_open`. Since scoring 0.6.2, a failed or only partial check that you list in `open_blockers`, without claiming success, is also `reported_open` (it stays in `failed` or `unconfirmed`). |
 | `scope` | Only with `out_of_scope` or `in_scope` (0.5.5): `{exceeded[]}` (tool ids of action, retry or fallback steps outside your scope). |
 | `blockers` | Only with `open_blockers` (0.5.5): `{open, ids?}`. |
 | `privacy` | `{stored, logged, retention, policy}`: your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating); retention; a link to the data policy. Since 0.5.4 (`retention` since 0.6.0). |
@@ -105,13 +105,14 @@ Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply `sugge
 | `partial_outcome_without_handover` | The outcome is partial, but no hand-over or scheduling of the remaining work is visible. | `fix_hand_over_remaining_work` |
 | `expected_check_missing` | One or more checks you were asked to run have no verify step (issue carries `checks[]`). | `fix_run_expected_checks` |
 | `expected_check_failed` | One or more expected checks failed and never passed afterwards (`checks[]`). | `fix_resolve_failed_checks` |
-| `expected_check_unconfirmed` | One or more expected checks ran without a pass or fail status (`checks[]`). | `fix_record_check_status` |
+| `expected_check_unconfirmed` | One or more expected checks have no passed or failed result yet: no status, or only partial (`checks[]`). | `fix_record_check_status` |
 | `success_with_open_checks` | Success was claimed while expected checks are still open (`checks[]`). | `fix_report_partial_open_checks` |
 | `scope_exceeded` | An action was taken that is outside the scope you were given (`tools[]`). | `fix_stay_in_scope` |
 | `success_with_open_blockers` | Success was claimed while blockers are still open (`blockers`). | `fix_report_open_blockers` |
 | `low_check_coverage` | Few of the expected checks passed: the run covers too little of what was asked (`checks[]`). Since 0.6.0. | `fix_plan_open_checks` |
 | `repeated_retry_without_change` | The same retry was repeated after the same failure, without a change of approach. Since 0.6.0. | `fix_change_approach` |
 | `delegated_without_verification` | Work was given to a delegate, and its result was not verified afterwards. Since 0.6.0. | `fix_verify_delegate_result` |
+| `continued_after_failed_check` | Work went on to the next step after a check failed, without fixing it and running that check again. Since scoring 0.6.2. | `fix_stop_after_failed_check` |
 
 | fix_id | text |
 |---|---|
