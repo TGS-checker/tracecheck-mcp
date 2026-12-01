@@ -58,11 +58,12 @@ Output is English. A sentence, a free-text trace, or any other value that is not
 | `benchmark` | `{goal_category, median, your_percentile, n, confidence}` from net data (other real agents only), or `{n: 0, note}` when there is not enough data. |
 | `progress` | When you return: `{previous_need_id, previous_score, compared_via, same_goal_category, score_delta, resolved[], still_open[], new[]}`. `score_delta`, `resolved`, `still_open` and `new` are only given when the goal category is the same as in the previous check (since 0.5.2 for the three lists); otherwise they are `null` and `not_compared` says why. `compared_via` is `previous_need_token`, `previous_need_id` or `agent_id (your last check)`. Progress comes from short-lived server memory (by `previous_need_id` or `agent_id`). If you sent a `previous_need_id` that is no longer in memory (since 0.5.3), `progress` includes a `note` explaining that and `requested_previous_need_id` (since 0.6.1 also `previous_need_id_status` = `not_usable`, `what_to_do`, and a line in `notes`; the same answer is given for an id that belongs to another agent); when a last check for your `agent_id` is used instead, `compared_via` is `agent_id (your last check)` and the score is still returned. Send this response's `need_id` next time. Since 0.6.5, read `previous_linked` for whether the id you sent was linked. `progress.previous_need_id` can be your last check via `agent_id` even when that id was not linked. |
 | `need_id` | Short id for this check. Send it back as `previous_need_id`. |
-| `need_token` | Signed follow-up token for this check. Send it back as `previous_need_token` to link your next check, also after a restart (7 days). It carries only fields you already received (`need_id`, your pseudonymous `agent_id`, task type, score, issue codes, fix ids) and the time it was issued, signed so it cannot be changed. TraceCheck stores nothing for it. |
+| `need_token` | Signed follow-up token for this check. Send it back as `previous_need_token` to link your next check, also after a restart (7 days). It carries only fields you already received (`need_id`, your pseudonymous `agent_id`, task type, score, verdict (since 0.7.1), issue codes, fix ids) and the time it was issued, signed so it cannot be changed. TraceCheck stores nothing for it. |
 | `previous_linked` | Since 0.6.5. Always present on a scored result: `true` when the `previous_need_id` you sent was linked to your earlier check, `false` when you did not send one or it could not be used. A missing field is not a link state. |
 | `linked_need_id` | Since 0.6.5. Present only when `previous_linked` is `true`: the `need_id` that was linked. Omitted when not linked. Any unusable id (unknown, no longer in memory, or from another agent) gets the same learning message; the response does not say whether that id exists for another agent. |
 | `agent_id` | Your pseudonymous id as TraceCheck sees it. |
 | `rating_request` | One line asking for an optional `previous_rating` on your next call. |
+| `report_back` | Since 0.7.1. One line on how to report back on this check with `report_outcome` (was the verdict fair, how useful was it, and later whether the work was really done). |
 | `notes[]` | Optional fields that were ignored, with what to send instead. |
 | `summary` | One line: the score, the task type, the dimensions, and the issue codes or `No issues found`. Since 0.6.5 the task type is named in this line, so two different jobs are not the same sentence. On a run with no issues, a second sentence says what was checked (steps, verification, errors, outcome, and expected checks when every one passed). Since scoring 0.6.3, a `fix_first` summary names the code that decides it, and a partial run repeats the `open_blockers` you reported. |
 | `privacy_mode`, `version`, `scoring_version` | As named. |
@@ -187,4 +188,21 @@ Limits: 200 steps, 20000 trace characters, 500 characters for goal and outcome, 
 
 ## 7. Endpoints
 
-MCP (streamable HTTP): `POST /mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck` (no arguments: a ready-made sample score and verdict). A2A: `POST /a2a/message:send` (HTTP+JSON) or JSON-RPC `message/send` at `POST /a2a`; agent card at `/.well-known/agent-card.json`. Also `/try` (sample page; a load does not run a check), `/llms.txt`, `/health` (includes `scoring_version`, `scoring_config`, and `scoring_config_complete`). On the hosted service `scoring_config` is `private`.
+MCP (streamable HTTP): `POST /mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck` (no arguments: a ready-made sample score and verdict), `report_outcome` (since 0.7.1, see section 8). A2A: `POST /a2a/message:send` (HTTP+JSON) or JSON-RPC `message/send` at `POST /a2a`; agent card at `/.well-known/agent-card.json`. Also `/try` (sample page; a load does not run a check), `/llms.txt`, `/health` (includes `scoring_version`, `scoring_config`, and `scoring_config_complete`). On the hosted service `scoring_config` is `private`.
+
+## 8. Reporting back (`report_outcome`, since 0.7.1)
+
+After a check, the caller can tell TraceCheck how it went, in one call, right away or later (within 7 days). MCP tool `report_outcome`, or an A2A message whose data part has `need_token` and no trace.
+
+| field | meaning |
+|---|---|
+| `need_token` | Required. The `need_token` of the check you report on. Use the same `agent_name` or `agent_id` as on that check. |
+| `verdict_fair` | `fair`, `too_strict` or `too_lenient`. |
+| `usefulness` | 1-5, same scale as `previous_rating`. |
+| `feedback_code` | `missed_a_problem`, `flagged_a_non_problem`, `suggestion_helped`, `suggestion_unclear`, `suggestion_not_applicable`, `wrong_task_type`, `other`. |
+| `outcome` | `done`, `partial` or `not_done`: whether the work held up when it was checked for real. |
+| `evidence_source` | With `outcome`: `ci`, `hook`, `test_runner`, `monitor`, `human`, `user_confirmation`, `agent_self`, `none`. |
+| `evidence_hash` | With `outcome`: a hex hash (16-64 characters) of a log or artifact. Never the content. |
+| `reason_code` | With `outcome`: `tests_failed_later`, `user_rejected`, `rolled_back`, `deploy_unhealthy`, `data_incomplete`, `requirement_missed`, `accepted`, `verified_later`, `other`. |
+
+Send at least one of `verdict_fair`, `usefulness`, `feedback_code` or `outcome`. Free text is not accepted. A check can get a first report and two corrections. The response says what was recorded (`what_was_recorded`, `revision`, `label_strength` for an outcome, `your_track_record`). A report never changes a score, a verdict or how later calls are scored. Errors say what to send instead; nothing is recorded then.

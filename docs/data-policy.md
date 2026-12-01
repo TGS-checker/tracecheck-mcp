@@ -80,6 +80,7 @@ For service health and for knowing whether the service is findable and used, the
 
 - `TRACECHECK_MISS`: a request for something that does not exist (`reason`, `path`, `method`, `tool`, `client_family`). Used to add missing aliases.
 - `TRACECHECK_MCP_REJECT`: a short reason code for a rejected MCP request. No request content.
+- `TRACECHECK_OUTCOME` (since 0.7.1): only when you call `report_outcome`. The values you chose from the fixed lists (`verdict_fair`, `usefulness`, `feedback_code`, `outcome`, `evidence_source`, `reason_code`), whether a hash was sent and its first 12 characters, the `need_id`, pseudonymous `agent_id`, score, verdict and issue codes of that check, a coarse delay bucket, a revision number, and the same agent and client fields as a check line. No free text is accepted, and nothing in it changes a score.
 
 ## What we do not do
 
