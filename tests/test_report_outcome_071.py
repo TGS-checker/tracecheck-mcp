@@ -32,8 +32,22 @@ def env(monkeypatch):
 
 def _check(agent="report-test-agent", **over):
     data = dict(RAILS, agent_name=agent, **over)
-    return server.serve_evaluation(data["goal"], data["trace"], data["outcome"], agent_name=data["agent_name"],
-                                   expected_checks=data["expected_checks"])
+    r = server.serve_evaluation(data["goal"], data["trace"], data["outcome"], agent_name=data["agent_name"],
+                                expected_checks=data["expected_checks"])
+    if r.get("reason") == "scoring_unavailable":
+        pytest.skip("private scoring package not installed")
+    return r
+
+
+_N = [0]
+
+
+def _minted(agent="report-test-agent", verdict="report_partial", score=84, client=None, agent_id=None):
+    """A real signed token without scoring (public CI has no private package)."""
+    _N[0] += 1
+    mem = {"need_id": f"nd_{_N[0]:010x}", "agent_id": server.derive_agent_id(agent_id, agent, client or {})[0], "category": "code_change",
+           "score": score, "codes": [], "fix_ids": [], "verdict": verdict}
+    return {"need_token": server.issue_need_token(mem), "need_id": mem["need_id"], "verdict": verdict, "score": score}
 
 
 def _lines(stream, marker="TRACECHECK_OUTCOME"):
@@ -47,7 +61,7 @@ def test_every_evaluate_response_has_report_back_line(env):
 
 
 def test_feedback_right_after_check_is_recorded_and_logged(env):
-    r = _check()
+    r = _minted()
     resp = server.serve_report_outcome({"need_token": r["need_token"], "verdict_fair": "too_strict", "usefulness": 4,
                                         "feedback_code": "flagged_a_non_problem", "agent_name": "report-test-agent"})
     assert resp["recorded"] is True and resp["need_id"] == r["need_id"]
@@ -59,7 +73,7 @@ def test_feedback_right_after_check_is_recorded_and_logged(env):
 
 
 def test_outcome_with_ci_hash_later_is_tier_a(env):
-    r = _check()
+    r = _minted()
     later = time.time() + 7200
     resp = server.serve_report_outcome({"need_token": r["need_token"], "outcome": "done", "evidence_source": "ci",
                                         "evidence_hash": "A" * 64, "agent_name": "report-test-agent"}, now=later)
@@ -69,7 +83,7 @@ def test_outcome_with_ci_hash_later_is_tier_a(env):
 
 
 def test_immediate_self_report_is_weak_with_tip(env):
-    r = _check()
+    r = _minted()
     resp = server.serve_report_outcome({"need_token": r["need_token"], "outcome": "done", "evidence_source": "agent_self",
                                         "agent_name": "report-test-agent"})
     assert resp["label_strength"] == "the agent's own word" and "tip" in resp
@@ -92,7 +106,7 @@ def test_immediate_self_report_is_weak_with_tip(env):
     ({"evidence_source": "ci", "usefulness": 3}, "outcome_required"),
 ])
 def test_errors_teach_and_record_nothing(env, args, reason):
-    r = _check()
+    r = _minted()
     a = dict(args, agent_name="report-test-agent")
     if "need_token" not in args and reason != "need_token_required":
         a["need_token"] = r["need_token"]
@@ -104,27 +118,27 @@ def test_errors_teach_and_record_nothing(env, args, reason):
 
 
 def test_other_agent_cannot_report(env):
-    r = _check()
+    r = _minted()
     resp = server.serve_report_outcome({"need_token": r["need_token"], "verdict_fair": "fair", "agent_name": "someone-else"})
     assert resp["reason"] == "agent_mismatch" and _lines(env) == []
 
 
 def test_expired_token(env):
-    r = _check()
+    r = _minted()
     resp = server.serve_report_outcome({"need_token": r["need_token"], "usefulness": 2, "agent_name": "report-test-agent"},
                                        now=time.time() + 8 * 86400)
     assert resp["reason"] == "invalid_need_token"
 
 
 def test_two_corrections_then_stop_and_track_record(env):
-    r = _check()
+    r = _minted()
     for i in range(3):
         resp = server.serve_report_outcome({"need_token": r["need_token"], "outcome": "not_done",
                                             "agent_name": "report-test-agent"})
         assert resp["revision"] == i
     resp = server.serve_report_outcome({"need_token": r["need_token"], "outcome": "done", "agent_name": "report-test-agent"})
     assert resp["reason"] == "outcome_already_reported"
-    r2 = _check()
+    r2 = _minted()
     resp = server.serve_report_outcome({"need_token": r2["need_token"], "outcome": "done", "verdict_fair": "fair",
                                         "agent_name": "report-test-agent"})
     tr = resp["your_track_record"]
@@ -152,7 +166,7 @@ def test_old_token_without_verdict_still_works(env):
 
 
 def test_own_test_names_log_as_synthetic(env):
-    r = _check(agent="tracecheck-selftest-report")
+    r = _minted(agent="tracecheck-selftest-report")
     server.serve_report_outcome({"need_token": r["need_token"], "usefulness": 3, "agent_name": "tracecheck-selftest-report"})
     assert _lines(env)[-1]["origin"] == "synthetic"
 
@@ -176,11 +190,16 @@ def test_mcp_tool_listed_and_callable_over_http(env):
     h = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
     ev = c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                         "params": {"name": "evaluate_trace", "arguments": RAILS}}).json()
-    res = _mcp_result(ev)
-    assert isinstance(res["score"], int) and res["verdict"] and res["report_back"]
+    res = _mcp_result(ev) if not ev["result"].get("isError") else {}
+    if "score" in res:
+        assert isinstance(res["score"], int) and res["verdict"] and res["report_back"]
+    else:  # public CI: no private scoring package, so report on a minted token (explicit agent_id: client-independent)
+        res = _minted(agent=RAILS["agent_name"], agent_id="report-mcp-id")
+        res["agent_id"] = "report-mcp-id"
     rep = c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
         "name": "report_outcome", "arguments": {"need_token": res["need_token"], "verdict_fair": "fair", "usefulness": 5, "outcome": "done",
-                                                "agent_name": RAILS["agent_name"]}}}).json()
+                                                "agent_name": RAILS["agent_name"],
+                                                **({"agent_id": res["agent_id"]} if res.get("agent_id") == "report-mcp-id" else {})}}}).json()
     out = _mcp_result(rep)
     assert out["recorded"] is True and _lines(env)[-1]["transport"] in ("http", "streamable-http", None)
     bad = c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
@@ -201,7 +220,10 @@ def test_a2a_report_both_bindings(env, path, jsonrpc):
         return next(p["data"] for p in reply["parts"] if "data" in p)
 
     ev = send(RAILS, 1)
-    assert isinstance(ev["score"], int) and ev["verdict"] and ev["suggestions"] is not None and ev["report_back"]
+    if ev.get("reason") == "scoring_unavailable":  # public CI: no private scoring package
+        ev = _minted(agent=RAILS["agent_name"], client={"user_agent": "testclient"})
+    else:
+        assert isinstance(ev["score"], int) and ev["verdict"] and ev["suggestions"] is not None and ev["report_back"]
     rep = send({"need_token": ev["need_token"], "usefulness": 4, "outcome": "partial", "agent_name": RAILS["agent_name"]}, 2)
     assert rep["recorded"] is True and rep["what_was_recorded"]["outcome"] == "partial"
     err = send({"need_token": ev["need_token"], "agent_name": RAILS["agent_name"], "usefulness": 0}, 3)
