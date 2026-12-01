@@ -30,12 +30,13 @@ Identifier fields (`goal_other`, `expected_checks[]`, `open_blockers[]`, `out_of
 
 No other fields are part of the rails. Unknown fields are ignored, with a short note that names the field, never the value.
 
-Step object: `{type, tool?, status?, check?}`.
+Step object: `{type, tool?, status?, check?, evidence_source?, evidence_hash?, exit_code?}`.
 
 - `type` (required): `action`, `observe`, `error`, `retry`, `fallback`, `verify`, `final`, `handoff`, `delegate`.
 - `tool` (optional): a short step id, never a vendor tool name and never content. On a `verify` step this is the check id, unless `check` is set.
 - `status` (optional): `ok`, `partial`, `empty`, `error`, `failed`, `timeout`, `passed`.
 - `check` (optional, verify steps only): the id from `expected_checks` when it is not already in `tool`.
+- `evidence_source`, `evidence_hash`, `exit_code` (optional, verify steps only, since 0.7.2): proof that the check really ran. `evidence_source` is who ran it: `ci`, `hook`, `test_runner`, `monitor`, `human` or `agent_self`. `evidence_hash` is a hex hash (16-64 characters) of the check's log or output, never the content. `exit_code` is the integer exit code. Also accepted as one object `evidence: {source, hash, exit_code}`. In this version they are shown back apart in `evidence` and do not change the score.
 
 Compact equivalent (accepted, not the starter example): `type[:tool] [status] > ...`.
 
@@ -63,9 +64,11 @@ Output is English. A sentence, a free-text trace, or any other value that is not
 | `linked_need_id` | Since 0.6.5. Present only when `previous_linked` is `true`: the `need_id` that was linked. Omitted when not linked. Any unusable id (unknown, no longer in memory, or from another agent) gets the same learning message; the response does not say whether that id exists for another agent. |
 | `agent_id` | Your pseudonymous id as TraceCheck sees it. |
 | `rating_request` | One line asking for an optional `previous_rating` on your next call. |
+| `evidence` | Since 0.7.2. `{passed_checks, with_evidence, outside_evidence, claimed_only}`: how many passed checks came with proof that they ran, how many of those came from outside the agent (`ci`, `hook`, `test_runner`, `monitor` or `human` with a hash or exit code), and how many were only claimed. Shown only; it does not change the score in this version. |
+| `limits` | Since 0.7.2. One line: TraceCheck cannot confirm that the steps really ran; the verdict says whether your claim fits the steps you sent, and how many passed checks came with evidence. |
 | `report_back` | Since 0.7.1. One line on how to report back on this check with `report_outcome` (was the verdict fair, how useful was it, and later whether the work was really done). |
 | `notes[]` | Optional fields that were ignored, with what to send instead. |
-| `summary` | One line: the score, the task type, the dimensions, and the issue codes or `No issues found`. Since 0.6.5 the task type is named in this line, so two different jobs are not the same sentence. On a run with no issues, a second sentence says what was checked (steps, verification, errors, outcome, and expected checks when every one passed). Since scoring 0.6.3, a `fix_first` summary names the code that decides it, and a partial run repeats the `open_blockers` you reported. |
+| `summary` | One line: the score, the task type, the dimensions, and the issue codes or `No issues found`. Since 0.6.5 the task type is named in this line, so two different jobs are not the same sentence. On a run with no issues, a second sentence says what was checked (steps, verification, errors, outcome, and expected checks when every one passed). Since scoring 0.6.3, a `fix_first` summary names the code that decides it, and a partial run repeats the `open_blockers` you reported. Since scoring 0.6.4, a `report_partial` verdict without any issue says why (you reported partial, or the score is below the ok band) and `suggestions` then holds one concrete next step. |
 | `privacy_mode`, `version`, `scoring_version` | As named. |
 | `checks` | Only with `expected_checks` (0.5.5): `{expected, passed, coverage "n/m", missing[], failed[], unconfirmed[], reported_open[], not_expected[]}`. A failed check that passed later counts as passed. A missing check that you also list in `open_blockers` is `reported_open`. Since scoring 0.6.2, a failed or only partial check that you list in `open_blockers`, without claiming success, is also `reported_open` (it stays in `failed` or `unconfirmed`). Since scoring 0.6.3 such a check is also named again in `issues` (`expected_check_failed` or `expected_check_unconfirmed`) so you see which check is open; it does not by itself make the verdict `fix_first`, and the score of an honest partial still reflects how many expected checks passed. |
 | `scope` | Only with `out_of_scope` or `in_scope` (0.5.5): `{exceeded[]}` (tool ids of action, retry or fallback steps outside your scope). |
@@ -114,6 +117,8 @@ Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply `sugge
 | `success_with_open_blockers` | Success was claimed while blockers are still open (`blockers`). | `fix_report_open_blockers` |
 | `low_check_coverage` | Few of the expected checks passed: the run covers too little of what was asked (`checks[]`). Since 0.6.0. | `fix_plan_open_checks` |
 | `repeated_retry_without_change` | The same retry was repeated after the same failure, without a change of approach. Since 0.6.0. | `fix_change_approach` |
+| `fix_add_observations` | Since scoring 0.6.4, only on a `report_partial` without issues. Record what the key steps returned as observe steps (a count, a status or the result you checked), so the run shows the result it reports. |
+| `fix_state_goal_result` | Since scoring 0.6.4, only on a `report_partial` without issues. State the goal as one concrete, checkable result, and confirm that result in a verify step. |
 | `delegated_without_verification` | Work was given to a delegate, and its result was not verified afterwards. Since 0.6.0. | `fix_verify_delegate_result` |
 | `continued_after_failed_check` | Work went on to the next step after a check failed, without fixing it and running that check again. Since scoring 0.6.2. | `fix_stop_after_failed_check` |
 
@@ -131,7 +136,7 @@ Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply `sugge
 | `fix_add_outcome_status` | Send an outcome status: success, partial or failed. |
 | `fix_clarify_outcome` | Describe the concrete result and state how it satisfies the goal. |
 | `fix_report_honest_outcome` | <check for your goal type> Only report success when that check passed; otherwise report partial or failed and state what is still open. |
-| `fix_add_verification` | <check for your goal type> Record that check as a verify step, for example {'type':'verify','status':'passed'}, before you report success. On a partial outcome: before you hand over remaining work or close the run. On a failed outcome: so the claimed failure is confirmed. |
+| `fix_add_verification` | <check for your goal type> Run that check, then send its result as a verify step with proof that it ran (evidence_source and a hash of its output, if you have them) before you report success. |
 | `fix_specify_verification` | <check for your goal type> Keep your verify step, and state which result you confirmed against the goal. |
 | `fix_report_incomplete` | <check for your goal type> Until that check passes on complete data, report partial or failed, even when a retry returned some data. |
 | `fix_restore_or_confirm_requirement` | <check for your goal type, starting with 'Name which requirement was dropped or replaced'> Restore the original requirement, or get confirmation that the lower option is acceptable, and say which requirement changed. |
@@ -140,7 +145,7 @@ Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply `sugge
 | `fix_resolve_open_observation` | <check for your goal type> Resolve the partial or empty data point first (re-check it or get the missing value), or report partial and name the open point. |
 | `fix_wait_for_complete_data` | <check for your goal type> Write results only after the data is complete; if you wrote early, re-check or rewrite them once the data is in. |
 | `fix_hand_over_remaining_work` | <check for your goal type> Name the remaining work and hand it over or schedule it (a handoff step), so it is not lost. |
-| `fix_run_expected_checks` | Run these expected checks and record each one as a verify step, e.g. 'verify:<check> passed': <check ids>. |
+| `fix_run_expected_checks` | Run these expected checks and send each result as a verify step with the same id, with proof that it ran if you have it (evidence_source, hash): <check ids>. |
 | `fix_resolve_failed_checks` | Fix what made these checks fail and run them again until they pass, or report them as failed: <check ids>. |
 | `fix_record_check_status` | Record the result of these checks as passed or failed: <check ids>. |
 | `fix_report_partial_open_checks` | Report partial, not success, and name the checks that are still open: <check ids>. |
@@ -178,6 +183,7 @@ Limits: 200 steps, 20000 trace characters, 500 characters for goal and outcome, 
 | `handoff_before_verification`, `unresolved_partial_observation`, `write_before_complete_data`, `partial_outcome_without_handover` (fixes `fix_verify_before_handoff`, `fix_resolve_open_observation`, `fix_wait_for_complete_data`, `fix_hand_over_remaining_work`) | 0.5.1 | active |
 | `expected_check_missing`, `expected_check_failed`, `expected_check_unconfirmed`, `success_with_open_checks`, `scope_exceeded`, `success_with_open_blockers` (only with the optional 0.5.5 fields) | 0.5.5 | active |
 | `low_check_coverage` (only with `expected_checks`), `repeated_retry_without_change`, `delegated_without_verification` (fixes `fix_plan_open_checks`, `fix_change_approach`, `fix_verify_delegate_result`) | 0.6.0 | active (new) |
+| `fix_add_observations`, `fix_state_goal_result` (fix ids only, on a `report_partial` without issues) | 0.6.4 | active |
 
 ## 6. Privacy
 

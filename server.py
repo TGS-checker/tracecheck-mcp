@@ -3,7 +3,7 @@
 Rails v1 is the only evaluate_trace contract: an official goal slug, a step list,
 an outcome, and expected_checks. This process checks that shape, then asks the
 private scoring package for a result when that package is installed. A checkout
-of this repository alone does not score. scoring_version 0.6.3.
+of this repository alone does not score. scoring_version 0.6.4.
 """
 
 from mcp.server import MCPServer  # mcp SDK >= 2.x (MCPServer replaced FastMCP)
@@ -37,8 +37,8 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.7.1"
-SCORING_VERSION = "0.6.3"
+VERSION = "0.7.2"
+SCORING_VERSION = "0.6.4"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
@@ -333,6 +333,9 @@ TRACE_SCHEMA = {
         "tool": "optional identifier: a short step id. On a verify step this is the check id, unless check is set.",
         "status": "optional, one of: " + ", ".join(STEP_STATUSES),
         "check": "optional, verify steps only: the id from expected_checks when it is not already in tool.",
+        "evidence_source": "optional, verify steps only (since 0.7.2): who ran the check: ci, hook, test_runner, monitor, human or agent_self.",
+        "evidence_hash": "optional, verify steps only (since 0.7.2): a hex hash (16-64 characters) of the check's log or output. Never the content.",
+        "exit_code": "optional, verify steps only (since 0.7.2): the integer exit code of the check.",
         "other_fields": "ignored. Unknown call fields are ignored with a note that names the field, never the value.",
     },
     "returned_fields": {
@@ -343,6 +346,8 @@ TRACE_SCHEMA = {
         "summary": "one line naming the task type. When there are no issues, it also says what was checked.",
         "verdict": "ok_to_report | report_partial | fix_first. Act on this label.",
         "need_id": "short id for this check; send it back as previous_need_id",
+        "evidence": "since 0.7.2: {passed_checks, with_evidence, outside_evidence, claimed_only}: how many passed checks came with evidence that they ran, shown apart from checks that were only claimed. Shown only; it does not change the score in this version.",
+        "limits": "since 0.7.2: one line on what TraceCheck cannot confirm (that the steps really ran) and how many passed checks came with evidence.",
         "report_back": "one line: how to tell TraceCheck with report_outcome whether this verdict was fair and, later, whether the work was done",
         "need_token": "signed follow-up token for this check; send it back as previous_need_token to link the next check even after a restart (valid 7 days)",
         "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result.",
@@ -1753,6 +1758,8 @@ LOG_FIELDS = {
     "dimensions": lambda v: isinstance(v, dict) and set(v) <= set(_DIMENSIONS)
                             and all(x is None or _is_int(x) for x in v.values()),
     "issue_count": _is_int, "issue_codes": _list_of(_str_in(ISSUES), 50), "fix_ids": _list_of(_str_in(FIXES), 50),
+    "evidence": _opt(lambda v: isinstance(v, dict) and set(v) == {"passed_checks", "with_evidence", "outside_evidence",
+                                                                   "claimed_only"} and all(_is_int(x) for x in v.values())),
     "need_id": _opt(_IS_NEED), "knowledge_match": lambda v: isinstance(v, bool),
     "benchmark_given": lambda v: isinstance(v, bool),
     "prev_score_same_agent_need": _opt(_is_int), "score_delta": _opt(_is_int),
@@ -1877,6 +1884,7 @@ def record_call(trace, agent_name: str, result: dict, client: dict | None = None
         "trace_length": len(trace),  # characters for free text, number of steps for a list
         "privacy_mode": bool(result.get("privacy_mode")),
         "context": _context_counts(result, steps, ctx),
+        "evidence": ({k: int(v) for k, v in result["evidence"].items()} if isinstance(result.get("evidence"), dict) else None),  # 0.7.2 counts only
         # 0.6.0 schema 2
         "outcome_status": out_status,
         "verdict": result.get("verdict"),
@@ -3331,6 +3339,8 @@ _PUBLIC_ISSUE_CODES = (
 )
 
 _PUBLIC_FIX_IDS = (
+    'fix_add_observations',
+    'fix_state_goal_result',
     'fix_add_goal_category',
     'fix_clarify_goal',
     'fix_add_steps',
