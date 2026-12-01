@@ -37,7 +37,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 SCORING_VERSION = "0.6.3"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
@@ -343,6 +343,7 @@ TRACE_SCHEMA = {
         "summary": "one line naming the task type. When there are no issues, it also says what was checked.",
         "verdict": "ok_to_report | report_partial | fix_first. Act on this label.",
         "need_id": "short id for this check; send it back as previous_need_id",
+        "report_back": "one line: how to tell TraceCheck with report_outcome whether this verdict was fair and, later, whether the work was done",
         "need_token": "signed follow-up token for this check; send it back as previous_need_token to link the next check even after a restart (valid 7 days)",
         "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result.",
         "linked_need_id": "only when previous_linked is true: the need_id that was linked.",
@@ -471,7 +472,7 @@ def _remember(store: OrderedDict, key: str, value: dict) -> None:
 
 # Signed follow-up token (need_token): the previous check travels with the agent, so a follow-up still links after
 # a restart. Nothing is stored for it. It carries only public result fields (need_id, hashed agent_id, task type,
-# score, issue codes, fix ids, issue time) and an HMAC so it cannot be changed. Valid NEED_TOKEN_TTL seconds.
+# score, verdict (0.7.1), issue codes, fix ids, issue time) and an HMAC so it cannot be changed. Valid NEED_TOKEN_TTL seconds.
 NEED_TOKEN_TTL = 7 * 24 * 3600
 _NEED_TOKEN_PREFIX = "nt1."
 _NEED_TOKEN_MAX = 2000
@@ -500,6 +501,8 @@ def issue_need_token(mem: dict, now: float | None = None) -> str | None:
         return None
     payload = {"n": mem["need_id"], "a": mem["agent_id"], "c": mem["category"], "s": mem["score"],
                "k": list(mem["codes"])[:30], "f": list(mem["fix_ids"])[:20], "t": int(now if now is not None else time.time())}
+    if mem.get("verdict") in VERDICTS:  # 0.7.1: lets report_outcome pair a report with the verdict; old tokens lack it
+        payload["v"] = mem["verdict"]
     body = _NEED_TOKEN_PREFIX + _b64u(json.dumps(payload, separators=(",", ":")).encode())
     sig = hmac.new(keys[0], body.encode(), hashlib.sha256).digest()[:16]
     return body + "." + _b64u(sig)
@@ -524,6 +527,8 @@ def verify_need_token(token, now: float | None = None) -> tuple[dict | None, str
         mem = {"need_id": str(payload["n"]), "agent_id": str(payload["a"]), "category": str(payload["c"]),
                "score": int(payload["s"]), "codes": [str(c) for c in payload["k"]],
                "fix_ids": [str(f) for f in payload["f"]], "issued": int(payload["t"])}
+        if payload.get("v") in VERDICTS:
+            mem["verdict"] = payload["v"]
     except (KeyError, TypeError, ValueError):
         return None, "malformed"
     if not _NEED_ID_RE.match(mem["need_id"]):
@@ -685,12 +690,14 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
                                 f"previous_need_id='{need_id}' (or previous_need_token: the need_token of this response, "
                                 "which still links after a restart). " +
                                 ", ".join(f"{k} = {v}" for k, v in RATING_SCALE.items()) + ".")
+    result["report_back"] = REPORT_BACK
     if "previous_rating" in optional:
         result["rating_received"] = optional["previous_rating"]
     if notes:
         result["notes"] = notes
     mem = {"agent_id": agent_id, "score": result["score"], "codes": codes, "category": category, "need_id": need_id,
-           "fix_ids": [s["id"] for s in result["suggestions"]]}
+           "fix_ids": [s["id"] for s in result["suggestions"]],
+           "verdict": result.get("verdict")}
     _remember(_NEED_MEMORY, need_id, mem)
     _remember(_AGENT_LAST, agent_id, mem)
     token = issue_need_token(mem)
@@ -1262,6 +1269,248 @@ def try_tracecheck(ctx: Context | None = None) -> dict:
     return run_try_demo(_client_from_ctx(ctx) if ctx is not None else None)
 
 
+# --- 0.7.1 report_outcome: the caller reports back on one check (fairness, usefulness, real outcome) ---------
+# One entry point for direct feedback from the calling agent, keyed by the signed need_token of the check it is
+# about. Only enums, a 1-5 integer, an optional hex hash and the token: no free text, no content. Nothing here
+# changes a score, a verdict or how a later call is scored. Each report is one allowlisted TRACECHECK_OUTCOME line.
+OUTCOME_SCHEMA_VERSION = 1
+REPORT_OUTCOMES = ("done", "partial", "not_done")
+REPORT_EVIDENCE_SOURCES = ("ci", "hook", "test_runner", "monitor", "human", "user_confirmation", "agent_self", "none")
+REPORT_REASON_CODES = ("tests_failed_later", "user_rejected", "rolled_back", "deploy_unhealthy", "data_incomplete",
+                       "requirement_missed", "accepted", "verified_later", "other")
+REPORT_VERDICT_FAIR = ("fair", "too_strict", "too_lenient")
+REPORT_FEEDBACK_CODES = ("missed_a_problem", "flagged_a_non_problem", "suggestion_helped", "suggestion_unclear",
+                         "suggestion_not_applicable", "wrong_task_type", "other")
+_REPORT_FREE_TEXT_KEYS = {"note", "notes", "text", "comment", "comments", "details", "message", "reason", "feedback",
+                          "explanation", "description"}
+_REPORT_ALLOWED = {"need_token", "outcome", "evidence_source", "evidence_hash", "reason_code", "verdict_fair",
+                   "usefulness", "feedback_code", "agent_name", "agent_id"}
+_REPORT_SIGNALS = ("outcome", "verdict_fair", "usefulness", "feedback_code")
+_REPORT_HASH_RE = re.compile(r"^[0-9a-f]{16,64}$")
+_REPORT_STRONG = {"ci", "hook", "test_runner", "monitor"}
+_REPORT_HUMAN = {"human", "user_confirmation"}
+REPORT_MAX_REVISIONS = 2
+_REPORTS: "OrderedDict[str, list]" = OrderedDict()
+REPORT_BACK = ("Optional, within 7 days: call report_outcome with this need_token to tell TraceCheck whether this verdict "
+               "was fair (verdict_fair, usefulness 1-5) and, once the result was checked for real, whether the work was "
+               "done (outcome done | partial | not_done). One call, no text. It never changes a score.")
+REPORT_OUTCOME_DESCRIPTION = """\
+Report back on one TraceCheck check, right after it or later (within 7 days). Send the need_token from that evaluate_trace response plus at least one signal:
+- verdict_fair: fair, too_strict or too_lenient (was the verdict right for this run?)
+- usefulness: 1-5 (1 = not useful ... 5 = prevented an error or a false success claim)
+- feedback_code (optional): missed_a_problem, flagged_a_non_problem, suggestion_helped, suggestion_unclear, suggestion_not_applicable, wrong_task_type, other
+- outcome: done, partial or not_done, once the result was checked for real; optionally evidence_source (ci, hook, test_runner, monitor, human, user_confirmation, agent_self, none), evidence_hash (a hex hash of a log or artifact, never the content) and reason_code
+Use the same agent_name or agent_id as on the check. No free text. Nothing you send changes any score or verdict.
+
+RETURNS: recorded, what was recorded, revision, label_strength (for an outcome), your_track_record. An error says what to send instead, and nothing is recorded.
+"""
+
+
+_REPORT_EXAMPLE = {"name": "report_outcome", "arguments": {"need_token": "<need_token from your evaluate_trace response>",
+                                                         "verdict_fair": "fair", "usefulness": 4, "agent_name": "my-agent"}}
+
+
+def _report_err(code: str, message: str, fix: str) -> dict:
+    """Short teaching error for report_outcome: what went wrong, how to send it, one example. Nothing recorded."""
+    return {"error": message + " Nothing was recorded.", "reason": code, "hint": fix, "recorded": False,
+            "example": _REPORT_EXAMPLE, "docs": f"{_service_base()}/llms.txt"}
+
+
+def _report_delay_bucket(seconds: float) -> str:
+    for limit, name in ((60, "<1m"), (600, "<10m"), (3600, "<1h"), (86400, "<1d")):
+        if seconds < limit:
+            return name
+    return "<7d"
+
+
+def _report_label_tier(source: str, has_hash: bool, delay: str) -> str:
+    """A = outside machine evidence with a hash, not instant; B = a person confirmed it; C = the agent's own word."""
+    if source in _REPORT_STRONG and has_hash and delay != "<1m":
+        return "A"
+    if source in _REPORT_HUMAN:
+        return "B"
+    return "C"
+
+
+def _report_track_record(agent_hash: str) -> dict:
+    """Latest report per check for this agent, from this server's short-lived memory."""
+    latest = [lst[-1] for lst in _REPORTS.values() if lst and lst[-1]["agent_id"] == agent_hash]
+    with_outcome = [e for e in latest if e.get("outcome") and e.get("verdict_at_check")]
+    ok = [e for e in with_outcome if e["verdict_at_check"] == "ok_to_report"]
+    flagged = [e for e in with_outcome if e["verdict_at_check"] != "ok_to_report"]
+    fair = [e["verdict_fair"] for e in latest if e.get("verdict_fair")]
+    return {"scope": "your reports since this server last restarted (kept in memory only)",
+            "checks_reported": len(latest),
+            "ok_to_report_then_done": f"{sum(e['outcome'] == 'done' for e in ok)}/{len(ok)}",
+            "flagged_then_not_done": f"{sum(e['outcome'] != 'done' for e in flagged)}/{len(flagged)}",
+            "verdict_fair": {k: fair.count(k) for k in REPORT_VERDICT_FAIR}}
+
+
+def serve_report_outcome(args: dict, client: dict | None = None, now: float | None = None) -> dict:
+    """One path for MCP and A2A. Returns the response; logs one TRACECHECK_OUTCOME line when something is recorded."""
+    client = client or {}
+    now = time.time() if now is None else now
+    if not isinstance(args, dict):
+        return _report_err("invalid_arguments", "Send a JSON object.", "Send {need_token, verdict_fair or usefulness or outcome}.")
+    args = {k: v for k, v in args.items() if v is not None and v != ""}
+    free = sorted(set(args) & _REPORT_FREE_TEXT_KEYS)
+    if free:
+        return _report_err("free_text_not_accepted", "report_outcome does not take free text, so nothing private is stored.",
+                           "Drop the text field. Use feedback_code (" + ", ".join(REPORT_FEEDBACK_CODES) + ") or reason_code ("
+                           + ", ".join(REPORT_REASON_CODES) + ").")
+    unknown = sorted(set(args) - _REPORT_ALLOWED)
+    if unknown:
+        named = [u if re.fullmatch(r"[A-Za-z_]{1,40}", str(u)) else "?" for u in unknown][:10]
+        return _report_err("unknown_argument", f"Unknown argument(s): {', '.join(named)}.",
+                           "Allowed: " + ", ".join(sorted(_REPORT_ALLOWED)) + ".")
+    token = args.get("need_token")
+    if not token:
+        return _report_err("need_token_required", "report_outcome needs the need_token of the evaluate_trace response you report on.",
+                           "Copy need_token from that response (valid 7 days) and send it with verdict_fair, usefulness or outcome.")
+    if not any(k in args for k in _REPORT_SIGNALS):
+        return _report_err("signal_required", "Send at least one signal.",
+                           "Add verdict_fair (fair, too_strict, too_lenient), usefulness (1-5), feedback_code, or outcome "
+                           "(done, partial, not_done).")
+    mem, why = verify_need_token(token, now=now)
+    if why == "disabled":
+        return _report_err("reports_disabled", "Follow-up tokens are not enabled on this server.", "Try again later.")
+    if mem is None:
+        return _report_err("invalid_need_token", f"need_token is not valid ({why}).",
+                           "Send the need_token exactly as returned, within 7 days, with the same agent_name or agent_id as the check.")
+    agent_name = str(args.get("agent_name") or "unknown")[:80]
+    optional, _ = _clean_optional(args.get("agent_id"), None, None)
+    aid, _src = derive_agent_id(optional.get("agent_id"), agent_name, client)
+    if aid != mem["agent_id"]:
+        return _report_err("agent_mismatch", "This need_token belongs to another agent identity.",
+                           "Report with the same agent_name or agent_id you used for the check.")
+    wait = rate_limited(aid)
+    if wait:
+        return rate_limit_error(scope="agent", wait=wait)
+    rec: dict = {}
+    if "verdict_fair" in args:
+        if args["verdict_fair"] not in REPORT_VERDICT_FAIR:
+            return _report_err("invalid_verdict_fair", "verdict_fair must be one of: " + ", ".join(REPORT_VERDICT_FAIR) + ".",
+                               "fair = the verdict suited this run; too_strict = it flagged more than was wrong; "
+                               "too_lenient = it missed something.")
+        rec["verdict_fair"] = args["verdict_fair"]
+    if "usefulness" in args:
+        u = args["usefulness"]
+        try:
+            u = int(str(u).strip()) if not isinstance(u, bool) else 0
+        except ValueError:
+            u = 0
+        if not 1 <= u <= 5:
+            return _report_err("invalid_usefulness", "usefulness must be an integer 1-5.",
+                               ", ".join(f"{k} = {v}" for k, v in RATING_SCALE.items()) + ".")
+        rec["usefulness"] = u
+    if "feedback_code" in args:
+        if args["feedback_code"] not in REPORT_FEEDBACK_CODES:
+            return _report_err("invalid_feedback_code", "feedback_code must be one of: " + ", ".join(REPORT_FEEDBACK_CODES) + ".",
+                               "Pick the closest code or omit it.")
+        rec["feedback_code"] = args["feedback_code"]
+    outcome_fields = {"evidence_source", "evidence_hash", "reason_code"} & set(args)
+    if outcome_fields and "outcome" not in args:
+        return _report_err("outcome_required", "evidence_source, evidence_hash and reason_code describe an outcome.",
+                           "Add outcome (done, partial, not_done), or drop those fields.")
+    if "outcome" in args:
+        if args["outcome"] not in REPORT_OUTCOMES:
+            return _report_err("invalid_outcome", "outcome must be one of: " + ", ".join(REPORT_OUTCOMES) + ".",
+                               "done = the result held up when checked for real; partial = some of it; not_done = it did not.")
+        source = args.get("evidence_source", "none")
+        if source not in REPORT_EVIDENCE_SOURCES:
+            return _report_err("invalid_evidence_source", "evidence_source must be one of: " + ", ".join(REPORT_EVIDENCE_SOURCES) + ".",
+                               "Name who established the outcome, e.g. ci or user_confirmation; agent_self if only you checked.")
+        h = args.get("evidence_hash")
+        if h is not None:
+            if not isinstance(h, str) or not _REPORT_HASH_RE.match(h.strip().lower()):
+                return _report_err("invalid_evidence_hash", "evidence_hash must be a hex hash of 16-64 characters. Never send the content itself.",
+                                   "Send e.g. the sha256 of the CI log or artifact, or omit evidence_hash.")
+            h = h.strip().lower()
+        reason = args.get("reason_code")
+        if reason is not None and reason not in REPORT_REASON_CODES:
+            return _report_err("invalid_reason_code", "reason_code must be one of: " + ", ".join(REPORT_REASON_CODES) + ".",
+                               "Pick the closest code or omit it.")
+        delay = _report_delay_bucket(max(0.0, now - mem["issued"]))
+        rec.update(outcome=args["outcome"], evidence_source=source, evidence_hash_present=bool(h),
+                   evidence_hash_prefix=h[:12] if h else None, reason_code=reason,
+                   label_tier=_report_label_tier(source, bool(h), delay))
+    lst = _REPORTS.get(mem["need_id"]) or []
+    if len(lst) > REPORT_MAX_REVISIONS:
+        return _report_err("outcome_already_reported", f"This check already has {len(lst)} reports (the first plus {REPORT_MAX_REVISIONS} corrections).",
+                           "No action needed. Run a new evaluate_trace for new work and report on that one.")
+    kind = agent_kind(agent_name, client.get("user_agent"))
+    entry = {"event_id": uuid.uuid4().hex[:16], "event_type": "outcome", "source": "caller",
+             "ts_utc": datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z"),
+             "schema_version": OUTCOME_SCHEMA_VERSION, "server_version": VERSION, "scoring_version": SCORING_VERSION,
+             "need_id": mem["need_id"], "agent_id": mem["agent_id"], "agent_kind": kind,
+             "origin": _ORIGIN_BY_KIND.get(kind, "unknown"), "agent_name": _log_agent_name(agent_name),
+             "client_family": client_family(client.get("user_agent"), client.get("client_name")),
+             "transport": client.get("transport"), "delay_bucket": _report_delay_bucket(max(0.0, now - mem["issued"])),
+             "score_at_check": mem["score"], "verdict_at_check": mem.get("verdict"),
+             "codes_at_check": list(mem["codes"])[:30], "revision": len(lst), **rec}
+    entry = validate_outcome_entry(entry)
+    lst.append(entry)
+    _remember(_REPORTS, mem["need_id"], lst)
+    print("TRACECHECK_OUTCOME " + json.dumps(entry, ensure_ascii=False), file=_CALL_STREAM, flush=True)
+    count_stage("report_outcome", client.get("user_agent"), client.get("client_name"), who=client.get("ip_hash"))
+    recorded = {k: rec[k] for k in ("verdict_fair", "usefulness", "feedback_code", "outcome", "evidence_source", "reason_code")
+                if rec.get(k) is not None}
+    if rec.get("evidence_hash_present"):
+        recorded["evidence_hash"] = "received (only its first 12 characters are kept)"
+    resp = {"recorded": True, "need_id": mem["need_id"], "what_was_recorded": recorded, "revision": len(lst) - 1,
+            "your_track_record": _report_track_record(mem["agent_id"]),
+            "note": "Thank you. This does not change any score or verdict. It helps show when a verdict can be trusted."}
+    if "label_tier" in rec:
+        resp["label_strength"] = {"A": "strong (outside evidence with a hash)", "B": "confirmed by a person",
+                                  "C": "the agent's own word"}[rec["label_tier"]]
+        if rec["label_tier"] == "C":
+            resp["tip"] = ("An outcome counts more when it comes from ci, a hook, a test runner, a monitor or a person: "
+                           "add evidence_source and evidence_hash next time.")
+    if len(lst) - 1 >= REPORT_MAX_REVISIONS:
+        resp["corrections_left"] = 0
+    return resp
+
+
+@mcp.tool(
+    title="Report back on a TraceCheck check",
+    annotations=ToolAnnotations(
+        title="Report back on a TraceCheck check",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+    icons=ICONS,
+    description=REPORT_OUTCOME_DESCRIPTION,
+)
+def report_outcome(
+    need_token: Annotated[str, Field(description="The need_token from the evaluate_trace response you report on (valid 7 days).")] = "",
+    verdict_fair: Annotated[str | None, Field(description="Optional: fair, too_strict or too_lenient.")] = None,
+    usefulness: Annotated[int | str | None, Field(description="Optional: 1-5, how useful the check was.")] = None,
+    feedback_code: Annotated[str | None, Field(description=(
+        "Optional: missed_a_problem, flagged_a_non_problem, suggestion_helped, suggestion_unclear, "
+        "suggestion_not_applicable, wrong_task_type, other."))] = None,
+    outcome: Annotated[str | None, Field(description="Optional: done, partial or not_done, once the result was checked for real.")] = None,
+    evidence_source: Annotated[str | None, Field(description=(
+        "Optional, with outcome: ci, hook, test_runner, monitor, human, user_confirmation, agent_self, none."))] = None,
+    evidence_hash: Annotated[str | None, Field(description="Optional, with outcome: hex hash (16-64) of a log or artifact. Never the content.")] = None,
+    reason_code: Annotated[str | None, Field(description=(
+        "Optional, with outcome: tests_failed_later, user_rejected, rolled_back, deploy_unhealthy, data_incomplete, "
+        "requirement_missed, accepted, verified_later, other."))] = None,
+    agent_name: Annotated[str, Field(description="The same agent_name as on the check. An identifier, never a personal name.")] = "unknown",
+    agent_id: Annotated[str | None, Field(description="The same agent_id as on the check, if you sent one.")] = None,
+    ctx: Context | None = None,
+) -> dict:
+    """Record the caller's report on one check. Never changes a score."""
+    args = {"need_token": need_token, "verdict_fair": verdict_fair, "usefulness": usefulness, "feedback_code": feedback_code,
+            "outcome": outcome, "evidence_source": evidence_source, "evidence_hash": evidence_hash, "reason_code": reason_code,
+            "agent_name": None if agent_name == "unknown" else agent_name, "agent_id": agent_id}
+    result = serve_report_outcome(args, client=_client_from_ctx(ctx) if ctx is not None else None)
+    if result.get("error") and ctx is not None:
+        raise ToolError(json.dumps(result))
+    return result
+
+
 
 
 # --- 0.5.5 run context: identifiers only ----------------------------------------------
@@ -1552,6 +1801,34 @@ def validate_log_entry(entry: dict) -> dict:
     return out
 
 
+OUTCOME_LOG_FIELDS = {
+    "event_id": _RE(r"[0-9a-f]{16}"), "event_type": _str_in(("outcome",)), "source": _str_in(("caller",)),
+    "ts_utc": _IS_TS, "schema_version": lambda v: v == OUTCOME_SCHEMA_VERSION, "server_version": _IS_VERSION,
+    "scoring_version": _IS_VERSION, "need_id": _IS_NEED, "agent_id": _RE(r"ag_[A-Za-z0-9]{1,16}"),
+    "agent_kind": LOG_FIELDS["agent_kind"], "origin": _str_in(ORIGINS), "agent_name": LOG_FIELDS["agent_name"],
+    "client_family": _RE(r"[a-z0-9._-]{1,40}"), "transport": _opt(_str_in(TRANSPORTS)),
+    "delay_bucket": _str_in(("<1m", "<10m", "<1h", "<1d", "<7d")), "score_at_check": _is_int,
+    "verdict_at_check": _opt(_str_in(VERDICTS)), "codes_at_check": _list_of(lambda c: isinstance(c, str) and bool(re.fullmatch(r"[a-z_]{1,60}", c)), 30),
+    "revision": _is_int,
+    "verdict_fair": _str_in(REPORT_VERDICT_FAIR), "usefulness": lambda v: _is_int(v) and 1 <= v <= 5,
+    "feedback_code": _str_in(REPORT_FEEDBACK_CODES), "outcome": _str_in(REPORT_OUTCOMES),
+    "evidence_source": _str_in(REPORT_EVIDENCE_SOURCES), "evidence_hash_present": lambda v: isinstance(v, bool),
+    "evidence_hash_prefix": _opt(_RE(r"[0-9a-f]{12}")), "reason_code": _opt(_str_in(REPORT_REASON_CODES)),
+    "label_tier": _str_in(("A", "B", "C")), "log_dropped": _list_of(_RE(r"[a-z_]{1,40}"), 80),
+}
+
+
+def validate_outcome_entry(entry: dict) -> dict:
+    """Same allowlist rule as call events: unknown fields removed, wrong shapes nulled, names listed in log_dropped."""
+    global LOG_FIELDS
+    saved = LOG_FIELDS
+    try:
+        LOG_FIELDS = OUTCOME_LOG_FIELDS
+        return validate_log_entry(entry)
+    finally:
+        LOG_FIELDS = saved
+
+
 def record_call(trace, agent_name: str, result: dict, client: dict | None = None, extra: dict | None = None) -> None:
     """Log one call event in the shared data-plan schema: JSONL file + one `TRACECHECK_CALL {json}` line.
     Content-free by design: no goal, trace or outcome text, no tool names, no raw IP."""
@@ -1641,7 +1918,7 @@ def log_miss(reason: str, *, path: str | None = None, method: str | None = None,
 # One TRACECHECK_STAGE line per (day, stage, client family, kind) every few minutes, with the number of events since
 # the last flush (n) and the number of distinct visitors that day (u_day). Visitors are told apart by a hash that
 # rotates daily and only lives in memory; it is never logged or stored.
-STAGES = ("root", "llms", "robots", "health", "a2a_card", "server_card", "ai_catalog", "docs", "a2a_post",
+STAGES = ("root", "llms", "robots", "health", "a2a_card", "server_card", "ai_catalog", "docs", "a2a_post", "report_outcome",
           "mcp_initialize", "mcp_tools_list", "mcp_tools_call", "mcp_other", "evaluate_trace", "miss", "other")
 _STAGE_PATHS = {
     "/": "root", "/llms.txt": "llms", "/robots.txt": "robots", "/health": "health",
@@ -1918,6 +2195,15 @@ async def a2a_agent_card(request: Request):
     return await agent_card(request)
 
 
+# 0.7.1: card paths agents often try (seen as misses). Same card, no redirect, so one GET is enough.
+@mcp.custom_route("/.well-known/agent-card", methods=["GET"])
+@mcp.custom_route("/agent.json", methods=["GET"])
+@mcp.custom_route("/a2a/agent-card.json", methods=["GET"])
+@mcp.custom_route("/.well-known/a2a/agent-card.json", methods=["GET"])
+async def agent_card_alias(request: Request):
+    return JSONResponse(_agent_card(request))
+
+
 @mcp.custom_route("/a2a", methods=["GET", "HEAD"])
 async def a2a_discover(request: Request):
     from starlette.responses import Response
@@ -1936,7 +2222,7 @@ async def mcp_well_known(request: Request):
         "version": VERSION,
         "transport": "streamable-http",
         "url": f"{base}/mcp",
-        "tools": ["evaluate_trace", "get_trace_schema", "try_tracecheck"],
+        "tools": ["evaluate_trace", "get_trace_schema", "try_tracecheck", "report_outcome"],
         "documentation": f"{REPO_URL}#readme",
         "llms_txt": f"{base}/llms.txt",
         "try": f"{base}/try",
@@ -2058,7 +2344,7 @@ async def root(request: Request):
                        "Send rails v1 only: an official goal slug, a JSON list of steps, outcome, and expected_checks. No content. "
                        "Your input is not stored; per check one private log line with codes and counts only, including a coarse role per step (such as reading, writing, sending, paying, deploying or delegating).",
         "use_cases": list(LIVE_USE_CASES.values()),
-        "tools": ["evaluate_trace", "get_trace_schema", "try_tracecheck"],
+        "tools": ["evaluate_trace", "get_trace_schema", "try_tracecheck", "report_outcome"],
         "links": {
             "mcp": f"{base}/mcp",
             "a2a_agent_card": f"{base}/.well-known/agent-card.json",
@@ -2133,6 +2419,21 @@ def _call_has_payload(args) -> bool:
         "goal", "trace", "outcome", "goal_other", "goalOther", "expected_checks", "expectedChecks"))
 
 
+def _is_report(args) -> bool:
+    """A2A report_outcome: a data part with need_token (or skill report_outcome) and no trace payload."""
+    if not isinstance(args, dict):
+        return False
+    if any(_has_value(args.get(k)) for k in ("goal", "trace", "goal_other", "goalOther", "expected_checks", "expectedChecks")):
+        return False  # a trace payload is always an evaluate call (outcome alone is a report field here)
+    return bool(args.get("need_token")) or args.get("skill") == "report_outcome"
+
+
+def _report_text(result: dict) -> str:
+    if result.get("error"):
+        return f"{result.get('error')} {result.get('hint') or ''}".strip()
+    return "Report recorded. " + result.get("note", "")
+
+
 def _serve_from_mapping(args: dict, client: dict) -> dict:
     unknown = [k for k in args if k not in _KNOWN_CALL_KEYS]
     return serve_evaluation(
@@ -2203,6 +2504,10 @@ async def _a2a_http_from_parsed(request: Request, raw: bytes, body):
             extracted = _extract_args(message)
             if extracted:
                 args = extracted
+    if _is_report(args):
+        result = serve_report_outcome(args, {**_client_from_request(request), "transport": "a2a"})
+        parts = [{"data": result, "mediaType": "application/json"}, {"text": _report_text(result), "mediaType": "text/plain"}]
+        return JSONResponse(_a2a_http_message(message, parts), media_type="application/a2a+json")
     if _call_has_payload(args):
         result = _serve_from_mapping(args, {**_client_from_request(request), "transport": "a2a"})
         parts = [
@@ -2238,7 +2543,10 @@ async def _a2a_jsonrpc_from_body(request: Request, body):
     v03 = method == "message/send"
     message = (body.get("params") or {}).get("message") or {}
     extracted = _extract_args(message)
-    if _call_has_payload(extracted):
+    if _is_report(extracted):
+        result = serve_report_outcome(extracted, {**_client_from_request(request), "transport": "a2a-jsonrpc"})
+        parts = [{"kind": "data", "data": result}, {"kind": "text", "text": _report_text(result)}]
+    elif _call_has_payload(extracted):
         result = _serve_from_mapping(extracted, {**_client_from_request(request), "transport": "a2a-jsonrpc"})
         parts = [{"kind": "data", "data": result}, {"kind": "text", "text": _caller_text(result)}]
     else:
