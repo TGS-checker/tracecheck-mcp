@@ -182,6 +182,22 @@ Your input is not stored. No content reaches TraceCheck: no task text, step text
 
 Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A call that is not rails v1 is not scored and is not logged as a check. `agent_name` is logged only when it is an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
 
+## What's new in v0.7.3
+
+- Signposts: every surface (MCP instructions, tool titles and descriptions, input-schema descriptions, the A2A agent card, `llms.txt`, this README, `server.json`) now starts with when to use TraceCheck: before you report a multi-step task as done and nobody but you has checked it. Typical catches are listed next to it.
+- The `trace` field description says that a verify step can carry `evidence_source` and `evidence_hash`, and that a passed check without them is shown as claimed only. A check only a person can complete (an approval, for example) belongs in `open_blockers`.
+- Text only. Scoring (`scoring_version` 0.6.4), verdicts and tool behaviour are unchanged.
+
+## What's new in v0.7.2
+
+- Optional evidence on verify steps (`evidence_source`, `evidence_hash`, `exit_code`). The response shows `evidence` counts and a `limits` line. Shown only: it does not change the score.
+- Two public fix ids for a `report_partial` without issues. `scoring_version` 0.6.4.
+
+## What's new in v0.7.1
+
+- `report_outcome`: tell TraceCheck whether a verdict was fair and, once checked for real, whether the work was done. Enums only, no free text, never changes a score.
+- Every result carries `need_token` and `report_back`. More card paths work (`/.well-known/agent-card`, `/agent.json`, `/.well-known/a2a/agent-card.json`).
+
 ## What's new in v0.7.0
 
 - Rails v1 is the only `evaluate_trace` contract. `goal` is an official slug, `trace` is a JSON list of steps (a compact string is still accepted), `outcome` is `success`, `partial` or `failed`, and `expected_checks` is required. `goal_other` is required when `goal` is `other`, and `open_blockers` is required when `outcome` is `partial`.
