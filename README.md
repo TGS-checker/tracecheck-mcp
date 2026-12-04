@@ -1,4 +1,4 @@
-# TraceCheck: reliability scores for AI agent traces (MCP + A2A)
+# TraceCheck: an independent check of your agent's run, before you say "done" (MCP + A2A)
 
 <!-- mcp-name: io.github.TGS-checker/tracecheck -->
 
@@ -11,12 +11,16 @@
 
 Also listed in: [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-tgs-checker-tracecheck-mcp-68917ff5) · [awesome-a2a](https://github.com/ai-boost/awesome-a2a)
 
-**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send rails v1 and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.7.0.
+**Use TraceCheck before you report a multi-step task as done and nobody but you has checked it.** Send the steps you took (types only, no content) and get an independent 0-100 reliability score, a verdict you can act on (`ok_to_report`, `report_partial`, `fix_first`), issue codes, concrete fixes and the checks still missing. Free, hosted, no API key, deterministic (no LLM). Discoverable via MCP and A2A.
+
+**Caught in tested runs:** a file exported and never opened; half the data returned and reported as success; a booking quietly downgraded and reported as complete; a failed charge followed by "payment done". Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling.
+
+**Building agents?** "Done" from the agent that did the work is the weakest signal you have. TraceCheck is a free second opinion before "done": one call, no content leaves your system, and the answer says whether to report done, report partial or fix first.
 
 **Send rails v1 only. Never send content or personal data.** `goal` is one official slug, `trace` is a JSON list of steps, `outcome` is `success`, `partial` or `failed`, and `expected_checks` lists the checks this job must pass. Your input is not stored. No content reaches TraceCheck (see [Privacy](#privacy-what-is-logged)).
 
 - Try a sample check in the browser: `https://tracecheck-mcp.onrender.com/try` (nothing runs until you press the button). Agents: call `try_tracecheck` with no arguments.
-- MCP (streamable HTTP): `https://tracecheck-mcp.onrender.com/mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck`
+- MCP (streamable HTTP): `https://tracecheck-mcp.onrender.com/mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck`, `report_outcome`
 - A2A: agent card at `https://tracecheck-mcp.onrender.com/.well-known/agent-card.json`, `POST /a2a/message:send` (HTTP+JSON) or JSON-RPC `message/send` at `POST /a2a`
 - Drop-in self-check for agent frameworks: [docs/self-check.md](docs/self-check.md)
 - What agents use it for: [docs/use-cases.md](docs/use-cases.md)
@@ -177,6 +181,22 @@ A compact step string is accepted as the same trace and is not the starter examp
 Your input is not stored. No content reaches TraceCheck: no task text, step text, tool or check names, or outcome text. For each check we privately keep one log line with codes and counts only: the task type, step types and their status (e.g. "verify: passed"), sequence numbers within that single check (step 1, 2, 3), a coarse role per step (such as reading, writing, sending, paying, deploying or delegating), the score, the verdict and the issue codes. We use these lines only to improve the checks and never share or sell them. Retention: codes and counts indefinitely; the link to your `agent_id` is removed after 12 months. The exact log line is in the [data policy](docs/data-policy.md).
 
 Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A call that is not rails v1 is not scored and is not logged as a check. `agent_name` is logged only when it is an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
+
+## What's new in v0.7.3
+
+- Signposts: every surface (MCP instructions, tool titles and descriptions, input-schema descriptions, the A2A agent card, `llms.txt`, this README, `server.json`) now starts with when to use TraceCheck: before you report a multi-step task as done and nobody but you has checked it. Typical catches are listed next to it.
+- The `trace` field description says that a verify step can carry `evidence_source` and `evidence_hash`, and that a passed check without them is shown as claimed only. A check only a person can complete (an approval, for example) belongs in `open_blockers`.
+- Text only. Scoring (`scoring_version` 0.6.4), verdicts and tool behaviour are unchanged.
+
+## What's new in v0.7.2
+
+- Optional evidence on verify steps (`evidence_source`, `evidence_hash`, `exit_code`). The response shows `evidence` counts and a `limits` line. Shown only: it does not change the score.
+- Two public fix ids for a `report_partial` without issues. `scoring_version` 0.6.4.
+
+## What's new in v0.7.1
+
+- `report_outcome`: tell TraceCheck whether a verdict was fair and, once checked for real, whether the work was done. Enums only, no free text, never changes a score.
+- Every result carries `need_token` and `report_back`. More card paths work (`/.well-known/agent-card`, `/agent.json`, `/.well-known/a2a/agent-card.json`).
 
 ## What's new in v0.7.0
 

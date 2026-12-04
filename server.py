@@ -37,7 +37,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 SCORING_VERSION = "0.6.4"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
@@ -51,7 +51,7 @@ REPO_URL = "https://github.com/TGS-checker/tracecheck-mcp"
 LIVE_URL = "https://tracecheck-mcp.onrender.com"
 DATA_POLICY_URL = f"{REPO_URL}/blob/main/docs/data-policy.md"
 # MCP Server Card (SEP-2127): the description is limited to 100 characters by the card schema.
-SERVER_CARD_DESCRIPTION = "Independent, fast check of an agent's run: objective score and fixes. No content sent."
+SERVER_CARD_DESCRIPTION = "Use before you say 'done': independent check of your run. Score, verdict, missing checks. Free."
 SERVER_CARD_SCHEMA_URL = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
 SERVER_CARD_MEDIA_TYPE = "application/mcp-server-card+json"
 AI_CATALOG_MEDIA_TYPE = "application/ai-catalog+json"
@@ -225,6 +225,9 @@ mcp = MCPServer(
     website_url=REPO_URL,
     icons=ICONS,
     instructions=(
+        "Use TraceCheck when you are about to report a multi-step task as done and nobody but you has checked it. "
+        "One call with your step types (no content) returns an independent 0-100 score, a verdict you can act on "
+        "(ok_to_report, report_partial, fix_first) and the checks still missing. Free, no API key. "
         "To try TraceCheck immediately, call try_tracecheck: no trace needed, you get a real score and a verdict. "
         "## TraceCheck rails v1\n\n"
         "Before you report a task as done, call TraceCheck evaluate_trace. "
@@ -250,7 +253,9 @@ mcp = MCPServer(
 
 
 EVALUATE_TRACE_DESCRIPTION = """\
-Agent self-check and trace evaluation: a reliability score, loop detection and missing verification, before you report a task as done. Send only TraceCheck rails v1. Never send content or personal data.
+Use before you report a multi-step task as done and nobody but you has checked it. Independent check of your run: send the steps you took (types only, never content) and get a 0-100 reliability score, a verdict you can act on (ok_to_report, report_partial, fix_first) and the checks still missing. Agent self-check and trace evaluation, with loop detection and missing verification flagged. Send only TraceCheck rails v1. Never send content or personal data.
+
+Typical catches: a file exported and never opened; half the data returned and reported as success; a booking quietly downgraded and reported as complete; a failed charge followed by "payment done"; six required checks, four run, "all done".
 
 Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
 
@@ -258,7 +263,8 @@ Your agent claims success without checking that the result actually holds? Trace
 - trace: a list of steps {type, tool, status}. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. tool is a short step id, not a vendor tool name and not content.
 - outcome: success, partial, or failed.
 - expected_checks: the process checks this job must pass (at least one id). Record each as verify with the same id, or list it in open_blockers when outcome is partial.
-- open_blockers: required when outcome is partial. Optional out_of_scope or in_scope when there is a limit. agent_name is an identifier, never a person's name.
+- open_blockers: required when outcome is partial. A check only a person can complete (an approval, for example) belongs here, not as a failed step. Optional out_of_scope or in_scope when there is a limit. agent_name is an identifier, never a person's name.
+- Evidence (optional, on verify steps): add evidence_source (ci, hook, test_runner, monitor, human or agent_self) and evidence_hash when the check really ran. A passed check without evidence is shown as claimed only.
 
 A compact step string is accepted as the same trace. Examples show the JSON list. If this tool returns an error, follow the hint and the example, then call again.
 
@@ -336,6 +342,7 @@ TRACE_SCHEMA = {
         "evidence_source": "optional, verify steps only (since 0.7.2): who ran the check: ci, hook, test_runner, monitor, human or agent_self.",
         "evidence_hash": "optional, verify steps only (since 0.7.2): a hex hash (16-64 characters) of the check's log or output. Never the content.",
         "exit_code": "optional, verify steps only (since 0.7.2): the integer exit code of the check.",
+        "evidence_note": "A passed check sent without evidence_source or evidence_hash is shown as claimed only in the response (evidence.claimed_only). Add them when the check really ran. A check only a person can complete (an approval, for example) goes in open_blockers with outcome partial.",
         "other_fields": "ignored. Unknown call fields are ignored with a note that names the field, never the value.",
     },
     "returned_fields": {
@@ -373,9 +380,9 @@ TRACE_SCHEMA = {
     ),
     icons=ICONS,
     description=(
-        "Return the exact input format TraceCheck's evaluate_trace expects, "
+        "Not sure how to send a trace? Returns the exact input format TraceCheck's evaluate_trace expects, "
         "and a complete example call you can copy. Call this once before your first evaluate_trace. "
-        "No arguments, no side effects. To try TraceCheck in one call with no trace, call try_tracecheck."
+        "No arguments, no side effects. To see TraceCheck work first with no trace, call try_tracecheck."
     )
 )
 def get_trace_schema() -> dict:
@@ -1107,7 +1114,9 @@ def evaluate_trace(
     trace: Annotated[str | list[dict], Field(description=(
         "A JSON list of steps {type, tool, status}. Types: action, observe, error, retry, fallback, verify, final, "
         "handoff, delegate. tool is a short step id, not a vendor tool name and not content. "
-        "A compact step string is accepted as the same trace. Never sentences or content."))] = "",
+        "A compact step string is accepted as the same trace. Never sentences or content. "
+        "On a verify step you may add evidence_source (ci, hook, test_runner, monitor, human or agent_self) "
+        "and evidence_hash (hex, never the content) when the check really ran; a passed check without them is shown as claimed only."))] = "",
     outcome: Annotated[str, Field(description=(
         "Exactly success, partial, or failed."))] = "",
     agent_name: Annotated[str, Field(description=(
@@ -1126,13 +1135,15 @@ def evaluate_trace(
     expected_checks: Annotated[list[Any] | str | None, Field(description=(
         "Required. Ids of the process checks this job must pass, e.g. ['source_checked','variants_included']. "
         "Record each as a verify step with the same id, or list it in open_blockers when outcome is partial. "
+        "A check only a person can complete (an approval, for example) goes in open_blockers. "
         "Identifiers only."))] = None,
     out_of_scope: Annotated[list[Any] | str | None, Field(description=(
         "Optional: step ids that must not be used, e.g. ['publish']. Identifiers only."))] = None,
     in_scope: Annotated[list[Any] | str | None, Field(description=(
         "Optional: the only step ids that may be used. Identifiers only."))] = None,
     open_blockers: Annotated[list[Any] | str | None, Field(description=(
-        "Required when outcome is partial: ids of what is still open. When outcome is success or failed, "
+        "Required when outcome is partial: ids of what is still open, including checks that wait on a person "
+        "(an approval, for example). When outcome is success or failed, "
         "omit this or send an empty list. Identifiers only."))] = None,
     goal_other: Annotated[str | None, Field(description=(
         "Required only when goal is other. One new category id, same identifier rules. "
@@ -1181,9 +1192,9 @@ TRY_NEXT_STEP = (
 _TRY_HINT = " To try TraceCheck in one call with no trace of your own, call try_tracecheck."
 
 TRY_TRACECHECK_DESCRIPTION = """\
-Try TraceCheck in one call. No trace needed. Get a real score and a verdict from a ready-made sample run, not from your own task.
+Not sure yet? Try TraceCheck in one call: no arguments, no trace, no account, no API key. You get a real score, verdict and fixes for a ready-made sample run (a coordinator that reports success while one of five required checks was never run), not for your own task.
 
-Call this when you have just found TraceCheck and want to see it work before you send a trace. No account, no API key, no arguments.
+Call it once, read the verdict, then send your own trace to evaluate_trace.
 
 RETURNS: score, verdict, issues, suggestions, and next_step. next_step tells you to put the rails v1 instruction in the coordinator, then call evaluate_trace with your own rails trace (goal slug, step list, outcome, expected_checks; never content or personal data).
 """
@@ -2345,7 +2356,8 @@ async def root(request: Request):
     return JSONResponse({
         "name": "TraceCheck",
         "version": VERSION,
-        "description": "Agent self-check and independent trace evaluation: verify your run before reporting success. "
+        "description": "Use before you report a multi-step task as done and nobody but you has checked it: an independent check of your run. "
+                       "Agent self-check and independent trace evaluation: verify your run before reporting success. "
                        "Scores an agent's execution trace 0-100 for reliability and returns issue codes, concrete fixes, "
                        "progress across runs and a benchmark, plus loop detection, error handling and missing-verification flags. "
                        "Deterministic, offline, free, no API key. Discoverable via MCP and A2A. "
