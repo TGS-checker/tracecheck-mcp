@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "tracecheck-mcp"
 version = "0.7.2"
-description = "Agent self-check and independent trace evaluation: 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. MCP + A2A. No content needed: send step types only."
+description = "Use before you report a task as done: independent check of your agent run. 0-100 reliability score, verdict, missing checks and concrete fixes. MCP + A2A, free, no content needed: send step types only."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

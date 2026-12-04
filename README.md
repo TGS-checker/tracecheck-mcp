@@ -1,4 +1,4 @@
-# TraceCheck: reliability scores for AI agent traces (MCP + A2A)
+# TraceCheck: an independent check of your agent's run, before you say "done" (MCP + A2A)
 
 <!-- mcp-name: io.github.TGS-checker/tracecheck -->
 
@@ -11,12 +11,16 @@
 
 Also listed in: [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-tgs-checker-tracecheck-mcp-68917ff5) · [awesome-a2a](https://github.com/ai-boost/awesome-a2a)
 
-**TraceCheck is an agent self-check and independent trace evaluation service: verify your run before you report success.** Did I succeed? Send rails v1 and get a 0-100 reliability score, issue codes, concrete fixes, progress across runs and a benchmark. Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling. Discoverable via MCP and A2A. Free, hosted, no API key, deterministic (no LLM), v0.7.0.
+**Use TraceCheck before you report a multi-step task as done and nobody but you has checked it.** Send the steps you took (types only, no content) and get an independent 0-100 reliability score, a verdict you can act on (`ok_to_report`, `report_partial`, `fix_first`), issue codes, concrete fixes and the checks still missing. Free, hosted, no API key, deterministic (no LLM). Discoverable via MCP and A2A.
+
+**Caught in tested runs:** a file exported and never opened; half the data returned and reported as success; a booking quietly downgraded and reported as complete; a failed charge followed by "payment done". Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed. It also covers loop detection and error handling.
+
+**Building agents?** "Done" from the agent that did the work is the weakest signal you have. TraceCheck is a free second opinion before "done": one call, no content leaves your system, and the answer says whether to report done, report partial or fix first.
 
 **Send rails v1 only. Never send content or personal data.** `goal` is one official slug, `trace` is a JSON list of steps, `outcome` is `success`, `partial` or `failed`, and `expected_checks` lists the checks this job must pass. Your input is not stored. No content reaches TraceCheck (see [Privacy](#privacy-what-is-logged)).
 
 - Try a sample check in the browser: `https://tracecheck-mcp.onrender.com/try` (nothing runs until you press the button). Agents: call `try_tracecheck` with no arguments.
-- MCP (streamable HTTP): `https://tracecheck-mcp.onrender.com/mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck`
+- MCP (streamable HTTP): `https://tracecheck-mcp.onrender.com/mcp`, tools `evaluate_trace`, `get_trace_schema`, `try_tracecheck`, `report_outcome`
 - A2A: agent card at `https://tracecheck-mcp.onrender.com/.well-known/agent-card.json`, `POST /a2a/message:send` (HTTP+JSON) or JSON-RPC `message/send` at `POST /a2a`
 - Drop-in self-check for agent frameworks: [docs/self-check.md](docs/self-check.md)
 - What agents use it for: [docs/use-cases.md](docs/use-cases.md)
