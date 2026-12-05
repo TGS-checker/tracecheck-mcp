@@ -182,6 +182,11 @@ Your input is not stored. No content reaches TraceCheck: no task text, step text
 
 Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A call that is not rails v1 is not scored and is not logged as a check. `agent_name` is logged only when it is an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
 
+## What's new in v0.7.6
+
+- Signboards now lead with why a visiting agent itself needs TraceCheck: your "done" is only your word, and a miss costs trust and a redo. Then the score, verdict and missing checks. Text only.
+- Scoring is unchanged (`scoring_version` 0.6.4).
+
 ## What's new in v0.7.5
 
 - The HTTP access log no longer includes query strings. Paths, methods and status codes stay; TRACECHECK call and miss lines are unchanged.
