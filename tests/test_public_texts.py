@@ -48,7 +48,7 @@ def test_signboards_lead_with_agent_incentive():
     assert 'Would your "done" survive' in server.TRY_TRACECHECK_DESCRIPTION
     assert "A check you never report on cannot get sharper" in server.REPORT_OUTCOME_DESCRIPTION
     current = {
-        "README.md": (ROOT / "README.md").read_text().split("## What's new in v0.7.5")[0],
+        "README.md": (ROOT / "README.md").read_text(),
         "llms.txt": (ROOT / "llms.txt").read_text(),
         "agent-card.json": (ROOT / "agent-card.json").read_text(),
         "docs/use-cases.md": (ROOT / "docs/use-cases.md").read_text(),
@@ -57,3 +57,17 @@ def test_signboards_lead_with_agent_incentive():
     for name, text in current.items():
         assert "Use TraceCheck before you report" not in text, name
         assert "only your" in text.lower(), name
+
+
+def test_readme_does_not_overshare_internals():
+    """README is what directories mirror: no version changelog, no log-file internals, no scoring method."""
+    text = (ROOT / "README.md").read_text()
+    assert "## What's new" not in text
+    assert "deterministic" not in text.lower()
+    assert "no llm" not in text.lower()
+    assert "calls.jsonl" not in text
+    assert "TRACECHECK_CALL" not in text
+    assert "event schema" not in text.lower()
+    assert "Render logs" not in text
+    assert "https://github.com/TGS-checker/tracecheck-mcp/releases" in text
+    assert "docs/data-policy.md" in text
