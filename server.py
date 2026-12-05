@@ -37,7 +37,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 SCORING_VERSION = "0.6.4"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
@@ -163,6 +163,11 @@ ENDPOINT_INDEX_HINT = (
     "Use POST /mcp for MCP, POST /a2a/message:send or POST /a2a for A2A, "
     "or GET /try, /.well-known/agent-card.json, /llms.txt, /health."
 )
+# One short line on every miss and every error, plus the places an agent can actually call.
+CTA_LINE = "Call try_tracecheck with no arguments, then evaluate_trace."
+SIGNPOST_LINE = "POST /mcp, GET /.well-known/agent-card.json, GET /llms.txt."
+# Last line of every evaluate_trace and try_tracecheck answer (MCP and A2A).
+COME_BACK = ("After you apply the fix, send the trace again with previous_need_id, and call report_outcome.")
 
 
 def _example_call() -> dict:
@@ -171,18 +176,23 @@ def _example_call() -> dict:
 
 
 def actionable_error(error: str, *, hint: str | None = None, request=None, base: str | None = None, **extra) -> dict:
-    """Short machine-readable error: what went wrong, one example, docs. No duplicated blocks."""
+    """Short machine-readable error: what went wrong, one example, docs, one call to action. No duplicated blocks."""
     root = base or _service_base(request)
+    hint = hint or (
+        "POST /mcp tools/call or POST /a2a/message:send. "
+        "Send the rails format: an official goal slug, a JSON list of steps, outcome, and expected_checks. "
+        "Call get_trace_schema for a copy-paste example."
+    )
+    if CTA_LINE not in hint:
+        hint = hint.rstrip() + " " + CTA_LINE
     body = {
         "error": error,
-        "hint": hint or (
-            "POST /mcp tools/call or POST /a2a/message:send. "
-            "Send the rails format: an official goal slug, a JSON list of steps, outcome, and expected_checks. "
-            "Call get_trace_schema for a copy-paste example."
-        ),
+        "hint": hint,
         "example": _example_call(),
         "docs": f"{root}/llms.txt",
         "use_case": LIVE_USE_CASES["UC-001"],
+        "cta": CTA_LINE,
+        "signpost": SIGNPOST_LINE,
     }
     # Extra keys are only added when they carry new information (no copies of example/docs/hint).
     for k, v in extra.items():
@@ -355,8 +365,10 @@ TRACE_SCHEMA = {
         "need_id": "short id for this check; send it back as previous_need_id",
         "evidence": "since 0.7.2: {passed_checks, with_evidence, outside_evidence, claimed_only}: how many passed checks came with evidence that they ran, shown apart from checks that were only claimed. Shown only; it does not change the score in this version.",
         "limits": "since 0.7.2: one line on what TraceCheck cannot confirm (that the steps really ran) and how many passed checks came with evidence.",
-        "report_back": "one line: how to tell TraceCheck with report_outcome whether this verdict was fair and, later, whether the work was done",
-        "need_token": "signed follow-up token for this check; send it back as previous_need_token to link the next check even after a restart (valid 7 days)",
+        "report_back": "please call report_outcome with this need_token within 7 days: was the verdict fair, how useful was it, and later whether the work was really done. Helps later checks for work like yours; never changes this score. When a need_token is present, a ready-made call is in report_outcome_example",
+        "need_token": "signed follow-up token for this check; send it back as previous_need_token to link the next check even after a restart (valid 7 days), and with report_outcome to report back on this check",
+        "report_outcome_example": "present when a need_token is issued: a ready-made report_outcome call with that need_token filled in. Keep the need_token; set verdict_fair, usefulness and outcome to the values that apply",
+        "come_back": "after you apply the fix, send the trace again with previous_need_id, and call report_outcome",
         "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result.",
         "linked_need_id": "only when previous_linked is true: the need_id that was linked.",
         "checks": "{expected, passed, coverage 'n/m', missing, failed, unconfirmed, reported_open, not_expected}. A missing check you also list in open_blockers counts as reported_open",
@@ -698,11 +710,6 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
     if linked_id is not None:
         result["linked_need_id"] = linked_id
     result["agent_id"] = agent_id
-    result["rating_request"] = ("Optional: on your next evaluate_trace call add previous_rating (1-5) and "
-                                f"previous_need_id='{need_id}' (or previous_need_token: the need_token of this response, "
-                                "which still links after a restart). " +
-                                ", ".join(f"{k} = {v}" for k, v in RATING_SCALE.items()) + ".")
-    result["report_back"] = REPORT_BACK
     if "previous_rating" in optional:
         result["rating_received"] = optional["previous_rating"]
     if notes:
@@ -715,6 +722,15 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
     token = issue_need_token(mem)
     if token:
         result["need_token"] = token
+        result["report_outcome_example"] = report_outcome_example(token)
+        result["report_back"] = REPORT_BACK + REPORT_BACK_EXAMPLE_NOTE
+    else:
+        result["report_back"] = REPORT_BACK
+    # rating_request stays a lighter, optional channel on the next evaluate_trace call; it is not a substitute for report_outcome.
+    result["rating_request"] = ("Optional: on your next evaluate_trace call add previous_rating (1-5) and "
+                                f"previous_need_id='{need_id}' (or previous_need_token: the need_token of this response, "
+                                "which still links after a restart). " +
+                                ", ".join(f"{k} = {v}" for k, v in RATING_SCALE.items()) + ".")
     return result
 
 
@@ -799,16 +815,28 @@ def _rate_limit_transport_body(path: str, payload: dict) -> dict:
     return payload
 
 
+def _with_return_invitation(result: dict) -> dict:
+    """Put the come-back line last on an evaluate_trace or try_tracecheck answer."""
+    if isinstance(result, dict):
+        result.pop("come_back", None)
+        result["come_back"] = COME_BACK
+    return result
+
+
 def _caller_text(result: dict) -> str:
-    """Text part for a caller that does not read the data part. Never empty."""
+    """Text part for a caller that does not read the data part. Never empty. Ends with the come-back line when the answer has one."""
     if not result.get("error"):
         summary = (result.get("summary") or "").strip()
-        if summary:
-            return summary
-    error = (result.get("error") or "").strip()
-    if error:
-        return error
-    return _RATE_LIMIT_FALLBACK
+        text = summary or None
+    else:
+        text = None
+    if not text:
+        error = (result.get("error") or "").strip()
+        text = error or _RATE_LIMIT_FALLBACK
+    invite = (result.get("come_back") or "").strip()
+    if invite and not text.endswith(invite):
+        text = text.rstrip() + " " + invite
+    return text
 
 
 def rate_limited(key: str, now: float | None = None) -> int:
@@ -1046,34 +1074,34 @@ def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=Non
     client = client or {}
     too_big = check_limits(goal, trace, outcome)
     if too_big:
-        return too_big
+        return _with_return_invitation(too_big)
     prepared = prepare_rails(goal, trace, outcome, expected_checks=expected_checks, out_of_scope=out_of_scope,
                              in_scope=in_scope, open_blockers=open_blockers, goal_other=goal_other,
                              agent_name=agent_name, unknown_fields=unknown_fields)
     if prepared.get("error"):
-        return prepared
+        return _with_return_invitation(prepared)
     token_mem, token_note = None, None
     if previous_need_token not in (None, ""):
         token_mem, why = verify_need_token(previous_need_token)
         if why == "disabled":
             token_note = "previous_need_token ignored: follow-up tokens are not enabled on this server; previous_need_id still works."
         elif token_mem is None:
-            return teaching_error(*_NEED_TOKEN_ERROR, reason="invalid_need_token")
+            return _with_return_invitation(teaching_error(*_NEED_TOKEN_ERROR, reason="invalid_need_token"))
     goal, trace, outcome = prepared["goal"], prepared["trace"], prepared["outcome"]
     agent_name = prepared["agent_name"]
     context, context_notes = prepared["context"], prepared["notes"]
     result = score_trace(goal, trace, outcome, context or None)
     context_notes = context_notes + result.pop("notes", []) if not result.get("error") else []
     if result.get("error"):
-        return result
+        return _with_return_invitation(result)
     optional, notes = _clean_optional(agent_id, previous_rating, previous_need_id)
     aid, aid_src = derive_agent_id(optional.get("agent_id"), str(agent_name or "unknown")[:80], client)
     wait = rate_limited(aid)
     if wait:
-        return rate_limit_error(scope="agent", wait=wait)
+        return _with_return_invitation(rate_limit_error(scope="agent", wait=wait))
     if token_mem is not None:
         if token_mem["agent_id"] != aid:  # same answer as an invalid token (L-009: no hint about other agents)
-            return teaching_error(*_NEED_TOKEN_ERROR, reason="invalid_need_token")
+            return _with_return_invitation(teaching_error(*_NEED_TOKEN_ERROR, reason="invalid_need_token"))
         optional["token_prev"] = token_mem
         if optional.get("previous_need_id") not in (None, token_mem["need_id"]):
             notes.append("previous_need_id ignored: previous_need_token was used.")
@@ -1089,9 +1117,10 @@ def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=Non
         "agent_id": aid, "agent_id_source": aid_src, "goal_category": goal_category(goal),
         "previous_rating": optional.get("previous_rating"), "previous_need_id": optional.get("previous_need_id"),
         "returning_in_memory": prev_known,
+        "caller_agent_id": optional.get("agent_id"),
         "meta": log_meta(goal, outcome, context, prev_fix_ids=prev_mem.get("fix_ids")),
     })
-    return result
+    return _with_return_invitation(result)
 
 
 @mcp.tool(
@@ -1237,9 +1266,9 @@ def try_demo_job() -> dict:
 
 
 def public_try_result(result: dict) -> dict:
-    """Score, verdict, issues and suggestions only, plus the next step. No scoring internals."""
+    """Score, verdict, issues and suggestions only, plus the next step and the come-back line. No scoring internals."""
     if result.get("error"):
-        return result
+        return _with_return_invitation(result)
     return {
         "score": result.get("score"),
         "verdict": result.get("verdict"),
@@ -1252,6 +1281,7 @@ def public_try_result(result: dict) -> dict:
             for item in (result.get("suggestions") or [])
         ],
         "next_step": TRY_NEXT_STEP,
+        "come_back": COME_BACK,
     }
 
 
@@ -1307,11 +1337,21 @@ _REPORT_STRONG = {"ci", "hook", "test_runner", "monitor"}
 _REPORT_HUMAN = {"human", "user_confirmation"}
 REPORT_MAX_REVISIONS = 2
 _REPORTS: "OrderedDict[str, list]" = OrderedDict()
-REPORT_BACK = ("Optional, within 7 days: call report_outcome with this need_token to tell TraceCheck whether this verdict "
+REPORT_BACK = ("Please call report_outcome with this need_token within 7 days: tell TraceCheck whether this verdict "
                "was fair (verdict_fair, usefulness 1-5) and, once the result was checked for real, whether the work was "
-               "done (outcome done | partial | not_done). One call, no text. It never changes a score.")
+               "done (outcome done | partial | not_done). One call, no text. It never changes this score. Your report "
+               "helps TraceCheck improve later fixes and keep later checks better calibrated for work like yours.")
+REPORT_BACK_EXAMPLE_NOTE = " A ready-made call is in report_outcome_example; keep the need_token and set the values that apply."
+
+
+def report_outcome_example(need_token: str) -> dict:
+    """Copy-ready report_outcome call with this check's need_token filled in. Values are examples to replace."""
+    return {"name": "report_outcome", "arguments": {"need_token": need_token, "verdict_fair": "fair",
+                                                    "usefulness": 4, "outcome": "done"}}
+
+
 REPORT_OUTCOME_DESCRIPTION = """\
-Report back on one TraceCheck check, right after it or later (within 7 days). Send the need_token from that evaluate_trace response plus at least one signal:
+Expected follow-up after evaluate_trace (within 7 days): report back on that check. Your report helps TraceCheck improve later fixes and keep later checks better calibrated for work like yours; it never changes a score. Send the need_token from that evaluate_trace response plus at least one signal:
 - verdict_fair: fair, too_strict or too_lenient (was the verdict right for this run?)
 - usefulness: 1-5 (1 = not useful ... 5 = prevented an error or a false success claim)
 - feedback_code (optional): missed_a_problem, flagged_a_non_problem, suggestion_helped, suggestion_unclear, suggestion_not_applicable, wrong_task_type, other
@@ -1328,8 +1368,10 @@ _REPORT_EXAMPLE = {"name": "report_outcome", "arguments": {"need_token": "<need_
 
 def _report_err(code: str, message: str, fix: str) -> dict:
     """Short teaching error for report_outcome: what went wrong, how to send it, one example. Nothing recorded."""
-    return {"error": message + " Nothing was recorded.", "reason": code, "hint": fix, "recorded": False,
-            "example": _REPORT_EXAMPLE, "docs": f"{_service_base()}/llms.txt"}
+    hint = fix if CTA_LINE in fix else fix.rstrip() + " " + CTA_LINE
+    return {"error": message + " Nothing was recorded.", "reason": code, "hint": hint, "recorded": False,
+            "example": _REPORT_EXAMPLE, "docs": f"{_service_base()}/llms.txt",
+            "cta": CTA_LINE, "signpost": SIGNPOST_LINE}
 
 
 def _report_delay_bucket(seconds: float) -> str:
@@ -1454,7 +1496,7 @@ def serve_report_outcome(args: dict, client: dict | None = None, now: float | No
     if len(lst) > REPORT_MAX_REVISIONS:
         return _report_err("outcome_already_reported", f"This check already has {len(lst)} reports (the first plus {REPORT_MAX_REVISIONS} corrections).",
                            "No action needed. Run a new evaluate_trace for new work and report on that one.")
-    kind = agent_kind(agent_name, client.get("user_agent"))
+    kind = agent_kind(agent_name, client.get("user_agent"), client.get("client_name"), optional.get("agent_id"))
     entry = {"event_id": uuid.uuid4().hex[:16], "event_type": "outcome", "source": "caller",
              "ts_utc": datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z"),
              "schema_version": OUTCOME_SCHEMA_VERSION, "server_version": VERSION, "scoring_version": SCORING_VERSION,
@@ -1632,11 +1674,46 @@ _CHECKER_MARKERS = ("grid-station-review", "sealkeeper")
 _CRAWLER_MARKERS = ("bot", "crawler", "spider", "scanner", "glama", "m8ven")
 
 
-def agent_kind(agent_name: str | None, user_agent: str | None) -> str:
+def _own_label(value: str | None, *, family: bool) -> str | None:
+    """Exact own-name rule on one field. Not a substring search.
+
+    ``tracecheck-self`` is own test traffic only when the whole name (or, for a user agent,
+    the product token client_family already reads) is that name. ``toolcheck`` and
+    ``toolcheck-…`` are the ToolCheck partner. ``tracecheck-self-hosted-x`` and
+    ``mytoolcheckerbot`` do not match.
+    """
+    raw = (value or "").strip().lower()
+    if not raw:
+        return None
+    heads = [raw]
+    if family:
+        head = client_family(None, raw)
+        if head and head not in heads:
+            heads.append(head)
+    for cand in heads:
+        if cand == "tracecheck-self":
+            return "own_test"
+        if cand == "toolcheck" or cand.startswith("toolcheck-"):
+            return "internal_prod"
+    return None
+
+
+def agent_kind(agent_name: str | None = None, user_agent: str | None = None,
+               client_name: str | None = None, agent_id: str | None = None) -> str:
     n, ua = (agent_name or "").lower(), (user_agent or "").lower()
-    if any(m in n or m in ua for m in _OWN_TEST_MARKERS):
+    cn = (client_name or "").lower()
+    if any(m in n or m in ua or m in cn for m in _OWN_TEST_MARKERS):
+        return "own_test"
+    looked = (
+        _own_label(agent_name, family=False),
+        _own_label(client_name, family=True),
+        _own_label(user_agent, family=True),
+    )
+    if "own_test" in looked:
         return "own_test"
     if any(m in n for m in _INTERNAL_PROD_MARKERS):
+        return "internal_prod"
+    if (agent_id or "").strip().lower() == "toolcheck" or "internal_prod" in looked:
         return "internal_prod"
     if any(m in n for m in _REVIEWER_MARKERS):
         return "reviewer"
@@ -1854,7 +1931,7 @@ def record_call(trace, agent_name: str, result: dict, client: dict | None = None
     extra = extra or {}
     meta = extra.get("meta") or {}
     progress = result.get("progress") or {}
-    kind = agent_kind(agent_name, client.get("user_agent"))
+    kind = agent_kind(agent_name, client.get("user_agent"), client.get("client_name"), extra.get("caller_agent_id"))
     steps = _parse_steps(trace)
     ctx = meta.get("context") or {}
     tokens = step_tokens(steps, ctx.get("expected_checks")) if steps is not None else None
@@ -1953,13 +2030,19 @@ _STAGE_LOCK = threading.Lock()
 _STAGE_STATE: dict = {"day": None, "delta": {}, "visitors": {}, "last_flush": time.monotonic()}
 
 
-def _stage_kind(user_agent: str | None) -> str:
+def _stage_kind(user_agent: str | None, client_name: str | None = None) -> str:
     ua = (user_agent or "").lower()
-    if any(m in ua for m in _OWN_TEST_MARKERS):
+    cn = (client_name or "").lower()
+    if any(m in ua or m in cn for m in _OWN_TEST_MARKERS):
         return "own_test"
+    labels = (_own_label(user_agent, family=True), _own_label(client_name, family=True))
+    if "own_test" in labels:
+        return "own_test"
+    if "internal_prod" in labels:
+        return "internal_prod"
     if any(m in ua for m in _CRAWLER_MARKERS):
         return "crawler"
-    return "client" if ua else "unknown"
+    return "client" if ua or cn else "unknown"
 
 
 def count_stage(stage: str, user_agent: str | None = None, client_name: str | None = None, who: str | None = None) -> None:
@@ -1968,7 +2051,7 @@ def count_stage(stage: str, user_agent: str | None = None, client_name: str | No
         stage = stage if stage in STAGES else "other"
         now = datetime.now(timezone.utc)
         day = now.strftime("%Y-%m-%d")
-        key_tail = (stage, client_family(user_agent, client_name), _stage_kind(user_agent))
+        key_tail = (stage, client_family(user_agent, client_name), _stage_kind(user_agent, client_name))
         due = False
         with _STAGE_LOCK:
             st = _STAGE_STATE
@@ -2157,6 +2240,8 @@ def _help_json(request: Request, error: str, status: int = 404, *, hint: str | N
         lines = [
             payload["error"],
             payload["hint"],
+            payload.get("cta") or "",
+            payload.get("signpost") or "",
             "Example: " + json.dumps(payload["example"]),
             "Docs: " + payload["docs"],
         ]
@@ -2856,8 +2941,8 @@ def _try_page_html(base: str, result: dict | None = None) -> str:
 <section id="result" aria-live="polite" {"hidden" if not result else ""}>{result_html}</section>
 <section id="next" {"hidden" if not show_next else ""}>
 <h2><span lang="en">Next step</span> · <span lang="nl">Volgende stap</span></h2>
-<p lang="nl">Zet de rails v1-instructie hieronder in de coördinator. Stuur daarna je eigen traces. Geen inhoud en geen persoonsgegevens: een doel-slug, de stappen, de uitkomst en expected_checks.</p>
-<p lang="en">Put the instruction below in the coordinator, then send your own traces.</p>
+<p lang="nl">Zet de rails v1-instructie hieronder in de coördinator. Stuur daarna je eigen traces. Geen inhoud en geen persoonsgegevens: een doel-slug, de stappen, de uitkomst en expected_checks. Pas de verbetering toe, stuur daarna de trace opnieuw met previous_need_id, en roep report_outcome aan.</p>
+<p lang="en">Put the instruction below in the coordinator, then send your own traces. After you apply the fix, send the trace again with previous_need_id, and call report_outcome.</p>
 <pre id="rails">{next_html}</pre>
 </section>
 <nav aria-label="TraceCheck">
@@ -2916,6 +3001,239 @@ async def try_run(request: Request):
         return _try_html_response(request, result)
     resp = JSONResponse(result, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
     return resp
+
+
+# --- 0.7.4: answer the paths agents already request (a miss should still point at the call) ---
+GLAMA_FILE = Path(__file__).with_name("glama.json")
+_CARD_PATHS = (
+    "/.well-known/agent-card.json/.well-known/agent.json",
+    "/.well-known/agent-card.json/.well-known/agent-card.json",
+    "/.well-known/agent-card.json/agent.json",
+    "/a2a/.well-known/agent.json",
+    "/sse/.well-known/agent.json",
+    "/a2a/extendedAgentCard",
+)
+_SERVER_CARD_PATHS = (
+    "/.well-known/mcp/server-card.json",
+    "/.well-known/sd-card/mcp",
+)
+_MCP_JSON_PATHS = (
+    "/.well-known/agent-card.json/.well-known/mcp.json",
+)
+_FREE_PATHS = (
+    "/.well-known/did.json",
+    "/.well-known/x402",
+    "/.well-known/x402.json",
+    "/.well-known/mpp",
+    "/.well-known/payment-manifest",
+    "/pricing",
+)
+_AUTH_PATHS = (
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-authorization-server/mcp",
+    "/.well-known/openid-configuration",
+)
+# Wrong MCP/A2A paths. Excluded from the real /mcp handler so the answer is this pointer, not a session error.
+_WRONG_MCP_PATHS = (
+    "/sse", "/sse/mcp", "/sse/sse", "/sse/a2a/",
+    "/api/mcp",
+    "/mcp/v1", "/mcp/mcp", "/mcp/sse", "/mcp/", "/mcp/v1/message:send",
+    "/a2a/mcp", "/a2a/sse",
+)
+_POINTER_PATHS = _WRONG_MCP_PATHS + (
+    "/.well-known/agents.json",
+    "/.well-known/ai-plugin.json",
+    "/.well-known/agent-skills/index.json",
+    "/.well-known/skills/index.json",
+    "/.well-known/security.txt",
+    "/contact", "/contact-us", "/contact_us",
+    "/.well-known/ard.json",
+    "/.well-known/brick-blue.json",
+    "/discovery/resources",
+    "/.well-known/agensus.json",
+    "/.well-known/owners.json",
+    "/.well-known/agent-card.js",
+    "/.well-known/capabilities.txt",
+)
+_SITEMAP_PATHS = (
+    "/", "/try", "/llms.txt", "/health", "/robots.txt",
+    "/.well-known/agent-card.json", "/.well-known/agent.json",
+    "/mcp/server-card", "/.well-known/mcp.json", "/.well-known/ai-catalog.json",
+    "/icon.png", "/icon.svg", "/openapi.json", "/.well-known/glama.json", "/pricing",
+)
+_STAGE_PATHS.update({path: "a2a_card" for path in _CARD_PATHS})
+_STAGE_PATHS.update({path: "server_card" for path in (*_SERVER_CARD_PATHS, *_MCP_JSON_PATHS)})
+_STAGE_PATHS.update({path: "docs" for path in _FREE_PATHS})
+for _doc_path in ("/.well-known/glama.json", "/sitemap.xml", "/openapi.json", "/favicon.ico"):
+    _STAGE_PATHS[_doc_path] = "docs"
+
+
+def _log_guided(request: Request, reason: str) -> None:
+    """Count a path agents used to miss. Path and method only; client_family, never the raw user agent."""
+    log_miss(reason, path=request.url.path[:80], method=request.method, user_agent=request.headers.get("user-agent"))
+    # POST /a2a… is already counted as a2a_post by the stage middleware. Other POSTs are not.
+    if request.method == "POST" and not request.url.path.startswith("/a2a"):
+        count_stage("miss", request.headers.get("user-agent"), None)
+
+
+async def glama_json(request: Request):
+    from starlette.responses import Response
+    _log_guided(request, "guided")
+    if not GLAMA_FILE.is_file():
+        return _help_json(request, "glama.json is not available.", 404, reason="asset_not_found")
+    raw = GLAMA_FILE.read_bytes()
+    return Response(b"" if request.method == "HEAD" else raw, media_type="application/json",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+async def sitemap_xml(request: Request):
+    from starlette.responses import Response
+    _log_guided(request, "guided")
+    base = _public_base(request)
+    locs = "\n".join(f"  <url><loc>{html.escape(base + path, quote=True)}</loc></url>" for path in _SITEMAP_PATHS)
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f"<!-- {html.escape(CTA_LINE, quote=True)} {html.escape(SIGNPOST_LINE, quote=True)} -->\n"
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{locs}\n"
+        "</urlset>\n"
+    )
+    return Response(b"" if request.method == "HEAD" else body.encode(), media_type="application/xml",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+def _openapi_doc(base: str) -> dict:
+    """Small honest map of the public HTTP surface. MCP itself is JSON-RPC on POST /mcp."""
+    blurb = ("Independent check of an agent run before you report it done. Free, no account, no API key. "
+             + CTA_LINE + " " + SIGNPOST_LINE)
+
+    def op(summary: str) -> dict:
+        return {"summary": summary, "responses": {"200": {"description": summary}}}
+
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": "TraceCheck", "version": VERSION, "description": blurb},
+        "servers": [{"url": base}],
+        "paths": {
+            "/health": {"get": op("Service health and version.")},
+            "/try": {"get": op("Sample page. Nothing runs until the button is pressed.")},
+            "/try/run": {"post": op("Run the ready-made sample. Same public result as try_tracecheck.")},
+            "/a2a/message:send": {"post": op("A2A HTTP+JSON. Send one rails v1 data part.")},
+            "/mcp": {"post": op("MCP streamable HTTP. No authorization. initialize, then tools/list, then tools/call.")},
+        },
+    }
+
+
+async def openapi_json(request: Request):
+    _log_guided(request, "guided")
+    return _json_document(request, _openapi_doc(_public_base(request)), "application/json")
+
+
+async def favicon(request: Request):
+    from starlette.responses import Response
+    _log_guided(request, "guided")
+    icon = ASSETS_DIR / "icon.png"
+    if not icon.is_file():
+        return Response(status_code=204)
+    return Response(b"" if request.method == "HEAD" else icon.read_bytes(), media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def agent_card_extra(request: Request):
+    _log_guided(request, "guided")
+    return JSONResponse(_agent_card(request))
+
+
+async def server_card_extra(request: Request):
+    _log_guided(request, "guided")
+    return _json_document(request, _server_card(_public_base(request)), SERVER_CARD_MEDIA_TYPE)
+
+
+async def mcp_json_extra(request: Request):
+    _log_guided(request, "guided")
+    return await mcp_well_known(request)
+
+
+async def free_discovery(request: Request):
+    _log_guided(request, "guided")
+    base = _public_base(request)
+    return JSONResponse({
+        "service": "TraceCheck",
+        "payment": "none",
+        "price": "free",
+        "did": "not required",
+        "auth": "none",
+        "note": "TraceCheck is free. No payment, account, API key, or DID is needed.",
+        "cta": CTA_LINE,
+        "signpost": SIGNPOST_LINE,
+        "mcp": f"{base}/mcp",
+        "a2a_agent_card": f"{base}/.well-known/agent-card.json",
+        "docs": f"{base}/llms.txt",
+    })
+
+
+async def auth_discovery(request: Request):
+    """A server with no auth must not publish protected-resource metadata. 404, no WWW-Authenticate."""
+    _log_guided(request, "no_auth")
+    base = _public_base(request)
+    return _help_json(
+        request,
+        "No authorization is required.",
+        404,
+        hint="Do not start an OAuth flow. No API key. Use POST /mcp (streamable HTTP) or the A2A agent card.",
+        reason="no_auth",
+        auth="none",
+        mcp=f"{base}/mcp",
+        transport="streamable-http",
+        a2a_agent_card=f"{base}/.well-known/agent-card.json",
+        a2a=f"{base}/a2a",
+    )
+
+
+async def pointer_path(request: Request):
+    _log_guided(request, "guided")
+    return _help_json(
+        request,
+        "This is not a TraceCheck endpoint.",
+        404,
+        hint="Use POST /mcp (streamable HTTP) or GET /.well-known/agent-card.json for A2A.",
+        reason="guided",
+        path=request.url.path[:80],
+    )
+
+
+async def a2a_slash_and_v1(request: Request):
+    _log_guided(request, "guided")
+    return await a2a_dispatch(request, prefer_jsonrpc=request.url.path.rstrip("/") == "/a2a")
+
+
+def _mount_visitor_routes() -> None:
+    groups = (
+        (_CARD_PATHS, ["GET", "HEAD"], agent_card_extra),
+        (_SERVER_CARD_PATHS, ["GET", "HEAD"], server_card_extra),
+        (_MCP_JSON_PATHS, ["GET", "HEAD"], mcp_json_extra),
+        (_FREE_PATHS, ["GET", "HEAD"], free_discovery),
+        (_AUTH_PATHS, ["GET", "HEAD"], auth_discovery),
+        (_POINTER_PATHS, ["GET", "POST", "HEAD"], pointer_path),
+    )
+    n = 0
+    for paths, methods, handler in groups:
+        for path in paths:
+            n += 1
+            mcp.custom_route(path, methods=methods, name=f"visitor-{n}", include_in_schema=False)(handler)
+    mcp.custom_route("/.well-known/glama.json", methods=["GET", "HEAD"], name="glama-json",
+                     include_in_schema=False)(glama_json)
+    mcp.custom_route("/sitemap.xml", methods=["GET", "HEAD"], name="sitemap-xml", include_in_schema=False)(sitemap_xml)
+    mcp.custom_route("/openapi.json", methods=["GET", "HEAD"], name="openapi-json", include_in_schema=False)(openapi_json)
+    mcp.custom_route("/favicon.ico", methods=["GET", "HEAD"], name="favicon", include_in_schema=False)(favicon)
+    mcp.custom_route("/a2a/", methods=["POST"], name="a2a-trailing-slash", include_in_schema=False)(a2a_slash_and_v1)
+    mcp.custom_route("/a2a/v1/message:send", methods=["POST"], name="a2a-v1-message-send",
+                     include_in_schema=False)(a2a_slash_and_v1)
+
+
+_mount_visitor_routes()
 
 
 @mcp.custom_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
@@ -3068,8 +3386,10 @@ class McpGetHelp:
 
 
 def _is_mcp_endpoint(path: str) -> bool:
-    """True only for /mcp and /mcp/..., not lookalikes such as /mcpx."""
+    """True only for /mcp and /mcp/..., not lookalikes such as /mcpx or a wrong path we answer ourselves."""
     if path == "/mcp/server-card":  # a static discovery document, not the MCP endpoint
+        return False
+    if path in _WRONG_MCP_PATHS:
         return False
     return path == "/mcp" or path.startswith("/mcp/")
 
@@ -3600,6 +3920,21 @@ def _install_scoring() -> None:
 
 
 
+def _promote_primary_tools() -> None:
+    """tools/list leads with try_tracecheck and evaluate_trace. Annotation booleans stay as registered."""
+    tools = getattr(getattr(mcp, "_tool_manager", None), "_tools", None)
+    if not isinstance(tools, dict):
+        return
+    order = ("try_tracecheck", "evaluate_trace", "get_trace_schema", "report_outcome")
+    ranked = {name: tools[name] for name in order if name in tools}
+    for name, tool in tools.items():
+        if name not in ranked:
+            ranked[name] = tool
+    tools.clear()
+    tools.update(ranked)
+
+
+_promote_primary_tools()
 _install_scoring()
 
 

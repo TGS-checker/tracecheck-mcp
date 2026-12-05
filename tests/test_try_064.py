@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 import server
 
-PUBLIC_KEYS = {"score", "verdict", "issues", "suggestions", "next_step"}
+PUBLIC_KEYS = {"score", "verdict", "issues", "suggestions", "next_step", "come_back"}
 
 
 def _client():
@@ -37,6 +37,8 @@ def _assert_public_sample(body: dict):
     assert "evaluate_trace" in body["next_step"]
     assert "expected_checks" in body["next_step"]
     assert "## TraceCheck rails v1" in body["next_step"]
+    assert body["come_back"] == server.COME_BACK
+    assert list(body)[-1] == "come_back"
     blob = json.dumps(body)
     for leak in ("weight", "threshold", "dimensions", "scoring_version"):
         assert leak not in blob
