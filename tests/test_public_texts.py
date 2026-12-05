@@ -38,3 +38,22 @@ def test_well_known_matches_registry_description():
     assert server.REGISTRY_DESCRIPTION == desc
     for kw in ("self-check", "trace evaluation", "reliability score", "loop detection", "missing verification"):
         assert kw in desc.lower() or kw in server.EVALUATE_TRACE_DESCRIPTION.lower()
+
+
+def test_signboards_lead_with_agent_incentive():
+    """First line is the visiting agent's own stake, not an instruction from us."""
+    assert (server.mcp.instructions or "").startswith('Your "done" is only your own word')
+    assert server.EVALUATE_TRACE_DESCRIPTION.startswith('Your "done" is only your own word')
+    assert server.SERVER_CARD_DESCRIPTION.startswith("Your 'done' is only your word")
+    assert 'Would your "done" survive' in server.TRY_TRACECHECK_DESCRIPTION
+    assert "A check you never report on cannot get sharper" in server.REPORT_OUTCOME_DESCRIPTION
+    current = {
+        "README.md": (ROOT / "README.md").read_text().split("## What's new in v0.7.5")[0],
+        "llms.txt": (ROOT / "llms.txt").read_text(),
+        "agent-card.json": (ROOT / "agent-card.json").read_text(),
+        "docs/use-cases.md": (ROOT / "docs/use-cases.md").read_text(),
+        "docs/first-call.md": (ROOT / "docs/first-call.md").read_text(),
+    }
+    for name, text in current.items():
+        assert "Use TraceCheck before you report" not in text, name
+        assert "only your" in text.lower(), name
