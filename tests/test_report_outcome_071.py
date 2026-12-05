@@ -90,12 +90,12 @@ def test_report_back_fields_are_ordered_without_scorer(env):
     assert ex["name"] == "report_outcome" and ex["arguments"]["need_token"] == out["need_token"]
     assert "report_outcome_example" in out["report_back"]
     assert out["rating_request"].startswith("Optional:")
-    assert out["come_back"] == server.COME_BACK
+    assert out["come_back"] == (server.COME_BACK_TOKEN if out.get("need_token") else server.COME_BACK)
     keys = list(out)
     assert keys.index("need_token") < keys.index("report_outcome_example") < keys.index("report_back") < keys.index("rating_request")
     assert keys[-1] == "come_back"
     text = server._caller_text(out)
-    assert text.endswith(server.COME_BACK)
+    assert text.endswith(out["come_back"])
 
 
 def test_every_evaluate_response_has_report_back_line(env):
@@ -109,7 +109,7 @@ def test_every_evaluate_response_has_report_back_line(env):
     assert "report_outcome_example" in r["report_back"]
     # rating_request remains a lighter optional channel and must not replace the report_outcome ask
     assert r["rating_request"].startswith("Optional:")
-    assert r["come_back"] == server.COME_BACK
+    assert r["come_back"] == (server.COME_BACK_TOKEN if r.get("need_token") else server.COME_BACK)
     keys = list(r)
     assert keys.index("need_token") < keys.index("report_outcome_example") < keys.index("report_back") < keys.index("rating_request")
     assert keys[-1] == "come_back"
@@ -249,7 +249,7 @@ def test_mcp_tool_listed_and_callable_over_http(env):
     if "score" in res:
         assert isinstance(res["score"], int) and res["verdict"] and res["report_back"]
         assert res["report_outcome_example"]["arguments"]["need_token"] == res["need_token"]
-        assert res["come_back"] == server.COME_BACK
+        assert res["come_back"] == (server.COME_BACK_TOKEN if res.get("need_token") else server.COME_BACK)
     else:  # public CI: no private scoring package, so report on a minted token (explicit agent_id: client-independent)
         res = _minted(agent=RAILS["agent_name"], agent_id="report-mcp-id")
         res["agent_id"] = "report-mcp-id"
@@ -282,7 +282,7 @@ def test_a2a_report_both_bindings(env, path, jsonrpc):
     else:
         assert isinstance(ev["score"], int) and ev["verdict"] and ev["suggestions"] is not None and ev["report_back"]
         assert ev["report_outcome_example"]["arguments"]["need_token"] == ev["need_token"]
-        assert ev["come_back"] == server.COME_BACK
+        assert ev["come_back"] == (server.COME_BACK_TOKEN if ev.get("need_token") else server.COME_BACK)
     rep = send({"need_token": ev["need_token"], "usefulness": 4, "outcome": "partial", "agent_name": RAILS["agent_name"]}, 2)
     assert rep["recorded"] is True and rep["what_was_recorded"]["outcome"] == "partial"
     err = send({"need_token": ev["need_token"], "agent_name": RAILS["agent_name"], "usefulness": 0}, 3)

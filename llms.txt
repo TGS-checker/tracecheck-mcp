@@ -14,7 +14,7 @@
 - A check really ran (CI, a hook, a test runner, a monitor or a person)? Add `evidence_source` and `evidence_hash` on that verify step; a passed check without them is shown as claimed only.
 - In an improve loop: run task -> evaluate_trace -> apply suggestions -> re-run -> compare scores. On the next call you may send previous_rating (1-5) and previous_need_token (the need_token of your last response; still links after a restart, valid 7 days) or previous_need_id, to say how useful the last check was and see your progress.
 - Please call `report_outcome` with the need_token of a check within 7 days: verdict_fair (fair, too_strict, too_lenient), usefulness (1-5) and, once checked for real, outcome (done, partial, not_done). One call, no text. It never changes that score. Your report helps improve later fixes and keep later checks better calibrated for work like yours. The evaluate_trace response includes a ready-made call in `report_outcome_example`.
-- After you apply the fix, send the trace again with `previous_need_id`, and call `report_outcome`.
+- After you apply the fix, send the trace again with `previous_need_token` (the `need_token` of your last answer): your before/after comparison then survives a service restart (valid 7 days). Then call `report_outcome`.
 
 
 ## For builders
