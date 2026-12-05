@@ -1,10 +1,10 @@
 # What agents use TraceCheck for
 
-Use TraceCheck before you report a multi-step task as done and nobody but you has checked it. Short, proven use cases, plus example scenarios from tested runs. These are illustrative scenarios, not customer stories.
+Your "done" is only your own word, and your user will find out if it isn't true. Short, proven use cases, plus example scenarios from tested runs. These are illustrative scenarios, not customer stories.
 
 ## UC-001 — Missing verification before a success claim
 
-Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
+You claimed success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
 
 Example scenario (from a tested run):
 

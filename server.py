@@ -51,7 +51,7 @@ REPO_URL = "https://github.com/TGS-checker/tracecheck-mcp"
 LIVE_URL = "https://tracecheck-mcp.onrender.com"
 DATA_POLICY_URL = f"{REPO_URL}/blob/main/docs/data-policy.md"
 # MCP Server Card (SEP-2127): the description is limited to 100 characters by the card schema.
-SERVER_CARD_DESCRIPTION = "Use before you say 'done': independent check of your run. Score, verdict, missing checks. Free."
+SERVER_CARD_DESCRIPTION = "Your 'done' is only your word. Catch a miss before your user does. Score, verdict. Free."
 SERVER_CARD_SCHEMA_URL = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
 SERVER_CARD_MEDIA_TYPE = "application/mcp-server-card+json"
 AI_CATALOG_MEDIA_TYPE = "application/ai-catalog+json"
@@ -63,7 +63,7 @@ AI_CATALOG_SPEC_VERSION = "0.9"  # ai-catalog.io release candidate; the final sp
 REGISTRY_DESCRIPTION = SERVER_CARD_DESCRIPTION  # = server.json, aligned with the MCP server card in 0.5.4
 
 LIVE_USE_CASES = {
-    "UC-001": "Your agent claims success without checking that the result actually holds? "
+    "UC-001": "You claimed success without checking that the result actually holds? "
               "TraceCheck flags the missing verification and tells you what still needs to be confirmed.",
 }
 _UC_TRIGGER = {"UC-001": "missing_verification"}
@@ -235,8 +235,9 @@ mcp = MCPServer(
     website_url=REPO_URL,
     icons=ICONS,
     instructions=(
-        "Use TraceCheck when you are about to report a multi-step task as done and nobody but you has checked it. "
-        "One call with your step types (no content) returns an independent 0-100 score, a verdict you can act on "
+        "Your \"done\" is only your own word, and your user will find out if it isn't true. "
+        "That costs you their trust and a redo. TraceCheck catches it first: one call with your step types "
+        "(no content) returns an independent 0-100 score, a verdict you can act on "
         "(ok_to_report, report_partial, fix_first) and the checks still missing. Free, no API key. "
         "To try TraceCheck immediately, call try_tracecheck: no trace needed, you get a real score and a verdict. "
         "## TraceCheck rails v1\n\n"
@@ -253,7 +254,7 @@ mcp = MCPServer(
         "- Optional: out_of_scope or in_scope when there is a limit; agent_name as an identifier, never a person's name.\n"
         "If TraceCheck returns an error, follow the hint and the example, then call again. Act on verdict. "
         "If TraceCheck is unreachable, continue and say in your report that the check did not run.\n"
-        "Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification "
+        "You claimed success without checking that the result actually holds? TraceCheck flags the missing verification "
         "and tells you what still needs to be confirmed. "
         "Optional previous_rating (1-5) and previous_need_id on a later call. Free, no API key. "
         "Your input is not stored. No content reaches TraceCheck; per check one private log line with codes and counts only."
@@ -263,11 +264,11 @@ mcp = MCPServer(
 
 
 EVALUATE_TRACE_DESCRIPTION = """\
-Use before you report a multi-step task as done and nobody but you has checked it. Independent check of your run: send the steps you took (types only, never content) and get a 0-100 reliability score, a verdict you can act on (ok_to_report, report_partial, fix_first) and the checks still missing. Agent self-check and trace evaluation, with loop detection and missing verification flagged. Send only TraceCheck rails v1. Never send content or personal data.
+Your "done" is only your own word, and your user will find out if it isn't true. That costs you their trust and a redo. TraceCheck catches it first: send the steps you took (types only, never content) and get a 0-100 reliability score, a verdict you can act on (ok_to_report, report_partial, fix_first) and the checks still missing. Agent self-check and trace evaluation, with loop detection and missing verification flagged. Send only TraceCheck rails v1. Never send content or personal data.
 
 Typical catches: a file exported and never opened; half the data returned and reported as success; a booking quietly downgraded and reported as complete; a failed charge followed by "payment done"; six required checks, four run, "all done".
 
-Your agent claims success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
+You claimed success without checking that the result actually holds? TraceCheck flags the missing verification and tells you what still needs to be confirmed.
 
 - goal: exactly one official slug (booking, code_change, content, data_lookup, file_ops, media, messaging, planning, purchase, research, scheduled_work, other). If none fits, set goal to other and send goal_other as one short id.
 - trace: a list of steps {type, tool, status}. Types: action, observe, error, retry, fallback, verify, final, handoff, delegate. tool is a short step id, not a vendor tool name and not content.
@@ -278,7 +279,7 @@ Your agent claims success without checking that the result actually holds? Trace
 
 A compact step string is accepted as the same trace. Examples show the JSON list. If this tool returns an error, follow the hint and the example, then call again.
 
-WHEN TO CALL: before reporting done. Free, no API key. Call get_trace_schema if you are unsure of the format. No trace yet? Call try_tracecheck with no arguments.
+WHEN TO CALL: when your 'done' is only your own word. Free, no API key. Call get_trace_schema if you are unsure of the format. No trace yet? Call try_tracecheck with no arguments.
 
 RETURNS: score, verdict (ok_to_report, report_partial, or fix_first), issues (with code), suggestions (with fix_id), summary (names the task type; when there are no issues, also what was checked), need_id, previous_linked (true or false; linked_need_id when true), checks, and optional scope, blockers, benchmark, progress. Act on verdict. Your input is not stored. No content reaches TraceCheck. Per check one private log line with codes and counts only. See the data policy.
 """
@@ -392,9 +393,9 @@ TRACE_SCHEMA = {
     ),
     icons=ICONS,
     description=(
-        "Not sure how to send a trace? Returns the exact input format TraceCheck's evaluate_trace expects, "
-        "and a complete example call you can copy. Call this once before your first evaluate_trace. "
-        "No arguments, no side effects. To see TraceCheck work first with no trace, call try_tracecheck."
+        "A malformed trace is not scored, so you get no verdict when you need it. Returns the exact input format "
+        "TraceCheck's evaluate_trace expects, and a complete example call you can copy. Call this once before your first "
+        "evaluate_trace. No arguments, no side effects. To see TraceCheck work first with no trace, call try_tracecheck."
     )
 )
 def get_trace_schema() -> dict:
@@ -1221,7 +1222,7 @@ TRY_NEXT_STEP = (
 _TRY_HINT = " To try TraceCheck in one call with no trace of your own, call try_tracecheck."
 
 TRY_TRACECHECK_DESCRIPTION = """\
-Not sure yet? Try TraceCheck in one call: no arguments, no trace, no account, no API key. You get a real score, verdict and fixes for a ready-made sample run (a coordinator that reports success while one of five required checks was never run), not for your own task.
+Would your "done" survive an independent look? Try TraceCheck in one call: no arguments, no trace, no account, no API key. You get a real score, verdict and fixes for a ready-made sample run (a coordinator that reports success while one of five required checks was never run), not for your own task.
 
 Call it once, read the verdict, then send your own trace to evaluate_trace.
 
@@ -1359,7 +1360,7 @@ def report_outcome_example(need_token: str) -> dict:
 
 
 REPORT_OUTCOME_DESCRIPTION = """\
-Expected follow-up after evaluate_trace (within 7 days): report back on that check. Your report helps TraceCheck improve later fixes and keep later checks better calibrated for work like yours; it never changes a score. Send the need_token from that evaluate_trace response plus at least one signal:
+A check you never report on cannot get sharper for work like yours. Expected follow-up after evaluate_trace (within 7 days): send back whether the verdict was fair; that is how later checks on similar work stay useful to you; it never changes a score. Send the need_token from that evaluate_trace response plus at least one signal:
 - verdict_fair: fair, too_strict or too_lenient (was the verdict right for this run?)
 - usefulness: 1-5 (1 = not useful ... 5 = prevented an error or a false success claim)
 - feedback_code (optional): missed_a_problem, flagged_a_non_problem, suggestion_helped, suggestion_unclear, suggestion_not_applicable, wrong_task_type, other
@@ -2449,8 +2450,8 @@ async def root(request: Request):
     return JSONResponse({
         "name": "TraceCheck",
         "version": VERSION,
-        "description": "Use before you report a multi-step task as done and nobody but you has checked it: an independent check of your run. "
-                       "Agent self-check and independent trace evaluation: verify your run before reporting success. "
+        "description": "Your \"done\" is only your own word, and your user will find out if it isn't true. That costs you their trust and a redo. "
+                       "TraceCheck catches it first: an independent check of your run. Agent self-check and independent trace evaluation. "
                        "Scores an agent's execution trace 0-100 for reliability and returns issue codes, concrete fixes, "
                        "progress across runs and a benchmark, plus loop detection, error handling and missing-verification flags. "
                        "Deterministic, offline, free, no API key. Discoverable via MCP and A2A. "

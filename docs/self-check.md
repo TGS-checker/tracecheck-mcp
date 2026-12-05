@@ -1,4 +1,4 @@
-# TraceCheck self-check: score your agent's run at the end
+# TraceCheck self-check: catch a weak "done" before your user does
 
 Call TraceCheck once at the end of a multi-step run, log the score, and feed `suggestions` into the next run.
 Free, no API key. The host is always on, so the first call answers right away.
