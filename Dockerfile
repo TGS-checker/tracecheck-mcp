@@ -5,7 +5,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py agent-card.json llms.txt ./
+COPY server.py agent-card.json llms.txt glama.json ./
 COPY assets ./assets
 COPY data/serving.json ./data/serving.json
 COPY scripts/install_scoring.sh /usr/local/bin/install_scoring.sh
