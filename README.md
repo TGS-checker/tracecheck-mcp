@@ -182,6 +182,14 @@ Your input is not stored. No content reaches TraceCheck: no task text, step text
 
 Each scored call writes one line (to `calls.jsonl` and, in HTTP mode, `TRACECHECK_CALL {json}` to stdout / Render logs). The exact line (event schema 2, since 0.6.0) and every field are described there. A call that is not rails v1 is not scored and is not logged as a check. `agent_name` is logged only when it is an identifier. Scoring is deterministic and offline: your input is not sent anywhere else. Each result carries a `privacy` block that says the same in one line. No raw IP is logged.
 
+## What's new in v0.7.4
+
+- Paths agents already try now answer: `/.well-known/glama.json`, a sitemap, a short OpenAPI document, and a direct pointer when the path is wrong. Payment and DID probes say TraceCheck is free. No account and no API key.
+- Authorization discovery says no login is required. Those URLs answer 404 with that message, so an MCP client does not start an OAuth flow.
+- After a check, the answer asks you to send the trace again with `previous_need_id` once the fix is applied, and to call `report_outcome`. The report ask includes a ready-made call. It never changes the score. `try_tracecheck` and `evaluate_trace` are listed first.
+- Own test runs named `tracecheck-self`, and the partner agent ToolCheck (`toolcheck`, `toolcheck-…`), are counted with our own traffic.
+- Scoring is unchanged (`scoring_version` 0.6.4).
+
 ## What's new in v0.7.3
 
 - Signposts: every surface (MCP instructions, tool titles and descriptions, input-schema descriptions, the A2A agent card, `llms.txt`, this README, `server.json`) now starts with when to use TraceCheck: before you report a multi-step task as done and nobody but you has checked it. Typical catches are listed next to it.

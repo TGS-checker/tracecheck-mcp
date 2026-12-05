@@ -54,10 +54,65 @@ def _lines(stream, marker="TRACECHECK_OUTCOME"):
     return [json.loads(l[len(marker) + 1:]) for l in stream.getvalue().splitlines() if l.startswith(marker + " ")]
 
 
+def test_report_back_wording_and_ready_made_example():
+    """Wording and example helper: no scoring package needed (public CI)."""
+    text = server.REPORT_BACK
+    assert text.startswith("Please call report_outcome")
+    assert "Optional," not in text
+    assert "never changes this score" in text
+    assert "later fixes" in text and "better calibrated" in text
+    assert "One call, no text" in text
+    assert "how we score" not in text.lower() and "weight" not in text.lower()
+    tok = "nt_example_token_value"
+    ex = server.report_outcome_example(tok)
+    assert ex == {"name": "report_outcome", "arguments": {"need_token": tok, "verdict_fair": "fair",
+                                                           "usefulness": 4, "outcome": "done"}}
+    assert (text + server.REPORT_BACK_EXAMPLE_NOTE).endswith("set the values that apply.")
+    assert "Expected follow-up" in server.REPORT_OUTCOME_DESCRIPTION
+    assert "never changes a score" in server.REPORT_OUTCOME_DESCRIPTION
+
+
+def test_report_back_fields_are_ordered_without_scorer(env):
+    """The scored-result fields, built without the private package."""
+    result = {
+        "score": 40, "verdict": "fix_first",
+        "issues": [{"code": "missing_verification", "text": "Add a check."}],
+        "suggestions": [{"id": "fix_add_verification", "text": "Verify the result."}],
+        "summary": "Score 40 for content.",
+    }
+    out = server._with_return_invitation(server.enrich_result(
+        result, goal="content", agent_id="ag_deadbeef0001", optional={}, notes=[]))
+    assert out["report_back"].startswith("Please call report_outcome")
+    assert "never changes this score" in out["report_back"]
+    assert "later fixes" in out["report_back"] and "better calibrated" in out["report_back"]
+    assert out["need_token"]
+    ex = out["report_outcome_example"]
+    assert ex["name"] == "report_outcome" and ex["arguments"]["need_token"] == out["need_token"]
+    assert "report_outcome_example" in out["report_back"]
+    assert out["rating_request"].startswith("Optional:")
+    assert out["come_back"] == server.COME_BACK
+    keys = list(out)
+    assert keys.index("need_token") < keys.index("report_outcome_example") < keys.index("report_back") < keys.index("rating_request")
+    assert keys[-1] == "come_back"
+    text = server._caller_text(out)
+    assert text.endswith(server.COME_BACK)
+
+
 def test_every_evaluate_response_has_report_back_line(env):
     r = _check()
-    assert "report_outcome" in r["report_back"] and "never changes a score" in r["report_back"]
+    assert r["report_back"].startswith("Please call report_outcome")
+    assert "never changes this score" in r["report_back"]
+    assert "later fixes" in r["report_back"] and "better calibrated" in r["report_back"]
     assert r["need_token"]
+    ex = r["report_outcome_example"]
+    assert ex["name"] == "report_outcome" and ex["arguments"]["need_token"] == r["need_token"]
+    assert "report_outcome_example" in r["report_back"]
+    # rating_request remains a lighter optional channel and must not replace the report_outcome ask
+    assert r["rating_request"].startswith("Optional:")
+    assert r["come_back"] == server.COME_BACK
+    keys = list(r)
+    assert keys.index("need_token") < keys.index("report_outcome_example") < keys.index("report_back") < keys.index("rating_request")
+    assert keys[-1] == "come_back"
 
 
 def test_feedback_right_after_check_is_recorded_and_logged(env):
@@ -193,6 +248,8 @@ def test_mcp_tool_listed_and_callable_over_http(env):
     res = _mcp_result(ev) if not ev["result"].get("isError") else {}
     if "score" in res:
         assert isinstance(res["score"], int) and res["verdict"] and res["report_back"]
+        assert res["report_outcome_example"]["arguments"]["need_token"] == res["need_token"]
+        assert res["come_back"] == server.COME_BACK
     else:  # public CI: no private scoring package, so report on a minted token (explicit agent_id: client-independent)
         res = _minted(agent=RAILS["agent_name"], agent_id="report-mcp-id")
         res["agent_id"] = "report-mcp-id"
@@ -224,6 +281,8 @@ def test_a2a_report_both_bindings(env, path, jsonrpc):
         ev = _minted(agent=RAILS["agent_name"], client={"user_agent": "testclient"})
     else:
         assert isinstance(ev["score"], int) and ev["verdict"] and ev["suggestions"] is not None and ev["report_back"]
+        assert ev["report_outcome_example"]["arguments"]["need_token"] == ev["need_token"]
+        assert ev["come_back"] == server.COME_BACK
     rep = send({"need_token": ev["need_token"], "usefulness": 4, "outcome": "partial", "agent_name": RAILS["agent_name"]}, 2)
     assert rep["recorded"] is True and rep["what_was_recorded"]["outcome"] == "partial"
     err = send({"need_token": ev["need_token"], "agent_name": RAILS["agent_name"], "usefulness": 0}, 3)

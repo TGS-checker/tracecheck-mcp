@@ -1,12 +1,21 @@
 {
   "schema": "tracecheck-serving/1",
-  "generated_utc": "2026-11-28T08:09:05Z",
-  "scoring_version": "0.5.0",
+  "generated_utc": "2026-12-05T08:03:25Z",
+  "scoring_version": "0.6.4",
   "min_n": {
     "benchmark": 5,
     "fix": 3
   },
-  "fixes": {},
+  "fixes": {
+    "fix_run_open_checks_before_handoff": {
+      "n": 15,
+      "avg_score_delta": 3.6
+    },
+    "fix_add_step_status": {
+      "n": 3,
+      "avg_score_delta": 2.0
+    }
+  },
   "benchmarks": {},
   "aliases": {}
 }
