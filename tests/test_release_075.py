@@ -7,8 +7,8 @@ import server
 
 
 def test_version_is_075_and_scoring_stays_064():
-    assert server.VERSION == "0.7.6"
-    assert server.SCORING_VERSION == "0.6.4"
+    assert server.VERSION == "0.7.7"
+    assert server.SCORING_VERSION == "0.6.5"
 
 
 def test_access_log_filter_strips_query_and_keeps_path():
@@ -68,7 +68,7 @@ def test_try_tracecheck_report_invite_matches_evaluate_trace(monkeypatch, tmp_pa
         ex = body["report_outcome_example"]
         assert ex["name"] == "report_outcome"
         assert ex["arguments"]["need_token"] == body["need_token"]
-    assert list(tried)[-1] == "come_back" and tried["come_back"] == server.COME_BACK
+    assert list(tried)[-1] == "come_back" and tried["come_back"] == (server.COME_BACK_TOKEN if tried.get("need_token") else server.COME_BACK)
     blob = __import__("json").dumps(tried)
     for leak in ("weight", "threshold", "dimensions", "scoring_version"):
         assert leak not in blob

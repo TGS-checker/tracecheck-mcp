@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tracecheck-mcp"
-version = "0.7.6"
+version = "0.7.7"
 description = "Your \"done\" is only your word, and your user will find out if it isn't. Independent check of your agent run: 0-100 reliability score, verdict, missing checks and concrete fixes. MCP + A2A, free, no content needed: send step types only."
 readme = "README.md"
 license = "MIT"

@@ -3,7 +3,7 @@
 Rails v1 is the only evaluate_trace contract: an official goal slug, a step list,
 an outcome, and expected_checks. This process checks that shape, then asks the
 private scoring package for a result when that package is installed. A checkout
-of this repository alone does not score. scoring_version 0.6.4.
+of this repository alone does not score. scoring_version 0.6.5.
 """
 
 from mcp.server import MCPServer  # mcp SDK >= 2.x (MCPServer replaced FastMCP)
@@ -37,8 +37,8 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.7.6"
-SCORING_VERSION = "0.6.4"
+VERSION = "0.7.7"
+SCORING_VERSION = "0.6.5"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
@@ -168,6 +168,9 @@ CTA_LINE = "Call try_tracecheck with no arguments, then evaluate_trace."
 SIGNPOST_LINE = "POST /mcp, GET /.well-known/agent-card.json, GET /llms.txt."
 # Last line of every evaluate_trace and try_tracecheck answer (MCP and A2A).
 COME_BACK = ("After you apply the fix, send the trace again with previous_need_id, and call report_outcome.")
+# With a need_token in the answer (0.7.7): the token is the part of the answer that survives a restart, so say what the agent keeps.
+COME_BACK_TOKEN = ("Keep this need_token: send the fixed trace again with previous_need_token and your before/after "
+                   "comparison survives a service restart (valid 7 days). Then call report_outcome.")
 
 
 def _example_call() -> dict:
@@ -369,7 +372,7 @@ TRACE_SCHEMA = {
         "report_back": "please call report_outcome with this need_token within 7 days: was the verdict fair, how useful was it, and later whether the work was really done. Helps later checks for work like yours; never changes this score. When a need_token is present, a ready-made call is in report_outcome_example",
         "need_token": "signed follow-up token for this check; send it back as previous_need_token to link the next check even after a restart (valid 7 days), and with report_outcome to report back on this check",
         "report_outcome_example": "present when a need_token is issued: a ready-made report_outcome call with that need_token filled in. Keep the need_token; set verdict_fair, usefulness and outcome to the values that apply",
-        "come_back": "after you apply the fix, send the trace again with previous_need_id, and call report_outcome",
+        "come_back": "last line of the answer. With a need_token: keep it and send the fixed trace again with previous_need_token, so your before/after comparison survives a service restart (valid 7 days); then call report_outcome",
         "previous_linked": "true when the previous_need_id you sent was linked to your earlier check, false when you did not send one or it could not be used. Always present on a scored result.",
         "linked_need_id": "only when previous_linked is true: the need_id that was linked.",
         "checks": "{expected, passed, coverage 'n/m', missing, failed, unconfirmed, reported_open, not_expected}. A missing check you also list in open_blockers counts as reported_open",
@@ -614,8 +617,10 @@ def _confidence(n: int) -> str:
 
 _PREVIOUS_NEED_LOST = ("previous_need_id was not in memory, so no check could be compared with it: checks are kept only for "
                        "a short time and are cleared when the service restarts, and an id only works for the same "
-                       "agent_id (use the same agent_name or agent_id on both calls). Send this response's need_id next time.")
-_PREVIOUS_NEED_FIX = "Send the need_id from the response of your previous check, in the same session, with the same agent_name or agent_id."
+                       "agent_id (use the same agent_name or agent_id on both calls). The need_token in your previous "
+                       "response does survive a restart (valid 7 days): send it as previous_need_token to keep your before/after comparison.")
+_PREVIOUS_NEED_FIX = ("Send the need_token from the response of your previous check (if it has one) as previous_need_token: it survives a restart "
+                      "(valid 7 days). A need_id only works until the service restarts. Use the same agent_name or agent_id.")
 
 
 def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, notes: list) -> dict:
@@ -689,14 +694,14 @@ def enrich_result(result: dict, *, goal: str, agent_id: str, optional: dict, not
             progress["previous_need_id_status"] = "not_usable"
             progress["note"] = _PREVIOUS_NEED_LOST + " Compared via your last check for this agent_id instead."
             progress["what_to_do"] = _PREVIOUS_NEED_FIX
-            notes.append("previous_need_id could not be used (see progress.note); send the need_id of your last response.")
+            notes.append("previous_need_id could not be used (see progress.note); send the need_token of your last response as previous_need_token (it survives a restart).")
         result["progress"] = progress
     elif lost:
         result["progress"] = {"note": _PREVIOUS_NEED_LOST,
                               "previous_need_id_status": "not_usable",
                               "requested_previous_need_id": optional["previous_need_id"],
                               "what_to_do": _PREVIOUS_NEED_FIX}
-        notes.append("previous_need_id could not be used (see progress.note); send the need_id of your last response.")
+        notes.append("previous_need_id could not be used (see progress.note); send the need_token of your last response as previous_need_token (it survives a restart).")
     extra_cases = [t for uc, t in LIVE_USE_CASES.items() if _UC_TRIGGER.get(uc) not in codes]
     if extra_cases:
         result["also_useful_for"] = extra_cases[0]
@@ -820,7 +825,7 @@ def _with_return_invitation(result: dict) -> dict:
     """Put the come-back line last on an evaluate_trace or try_tracecheck answer."""
     if isinstance(result, dict):
         result.pop("come_back", None)
-        result["come_back"] = COME_BACK
+        result["come_back"] = COME_BACK_TOKEN if result.get("need_token") else COME_BACK
     return result
 
 
@@ -1290,7 +1295,7 @@ def public_try_result(result: dict) -> dict:
             out["report_outcome_example"] = result["report_outcome_example"]
     if result.get("report_back"):
         out["report_back"] = result["report_back"]
-    out["come_back"] = COME_BACK
+    out["come_back"] = COME_BACK_TOKEN if result.get("need_token") else COME_BACK
     return out
 
 
@@ -2950,8 +2955,8 @@ def _try_page_html(base: str, result: dict | None = None) -> str:
 <section id="result" aria-live="polite" {"hidden" if not result else ""}>{result_html}</section>
 <section id="next" {"hidden" if not show_next else ""}>
 <h2><span lang="en">Next step</span> · <span lang="nl">Volgende stap</span></h2>
-<p lang="nl">Zet de rails v1-instructie hieronder in de coördinator. Stuur daarna je eigen traces. Geen inhoud en geen persoonsgegevens: een doel-slug, de stappen, de uitkomst en expected_checks. Pas de verbetering toe, stuur daarna de trace opnieuw met previous_need_id, en roep report_outcome aan.</p>
-<p lang="en">Put the instruction below in the coordinator, then send your own traces. After you apply the fix, send the trace again with previous_need_id, and call report_outcome.</p>
+<p lang="nl">Zet de rails v1-instructie hieronder in de coördinator. Stuur daarna je eigen traces. Geen inhoud en geen persoonsgegevens: een doel-slug, de stappen, de uitkomst en expected_checks. Pas de verbetering toe, stuur daarna de trace opnieuw met previous_need_token (bewaar de need_token: je voor/na-vergelijking overleeft zo ook een herstart van de dienst), en roep report_outcome aan.</p>
+<p lang="en">Put the instruction below in the coordinator, then send your own traces. After you apply the fix, send the trace again with previous_need_token (keep the need_token: your before/after comparison then survives a service restart), and call report_outcome.</p>
 <pre id="rails">{next_html}</pre>
 </section>
 <nav aria-label="TraceCheck">
