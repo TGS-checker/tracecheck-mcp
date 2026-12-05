@@ -23,4 +23,4 @@ def test_a10_fix_ids_are_public():
 
 
 def test_version():
-    assert server.VERSION == "0.7.4"
+    assert server.VERSION == "0.7.5"

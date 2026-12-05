@@ -37,7 +37,7 @@ except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 SCORING_VERSION = "0.6.4"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
@@ -1266,10 +1266,10 @@ def try_demo_job() -> dict:
 
 
 def public_try_result(result: dict) -> dict:
-    """Score, verdict, issues and suggestions only, plus the next step and the come-back line. No scoring internals."""
+    """Score, verdict, issues and suggestions, plus the report invite and the come-back line. No scoring internals."""
     if result.get("error"):
         return _with_return_invitation(result)
-    return {
+    out = {
         "score": result.get("score"),
         "verdict": result.get("verdict"),
         "issues": [
@@ -1281,8 +1281,16 @@ def public_try_result(result: dict) -> dict:
             for item in (result.get("suggestions") or [])
         ],
         "next_step": TRY_NEXT_STEP,
-        "come_back": COME_BACK,
     }
+    # Same report invite as evaluate_trace (0.7.5): token and ready-made call when issued.
+    if result.get("need_token"):
+        out["need_token"] = result["need_token"]
+        if result.get("report_outcome_example"):
+            out["report_outcome_example"] = result["report_outcome_example"]
+    if result.get("report_back"):
+        out["report_back"] = result["report_back"]
+    out["come_back"] = COME_BACK
+    return out
 
 
 def run_try_demo(client: dict | None = None) -> dict:
@@ -3938,6 +3946,23 @@ _promote_primary_tools()
 _install_scoring()
 
 
+class _AccessLogStripQuery(logging.Filter):
+    """Drop the query string from uvicorn access log records. Path, method and status stay."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 5 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = args[:2] + (args[2].split("?", 1)[0],) + args[3:]
+        return True
+
+
+def _configure_access_log_privacy() -> None:
+    """Install the access-log filter once (HTTP mode). TRACECHECK_* lines are unchanged."""
+    log = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _AccessLogStripQuery) for f in log.filters):
+        log.addFilter(_AccessLogStripQuery())
+
+
 def main() -> None:
     use_http = "--http" in sys.argv or os.environ.get("TRACECHECK_TRANSPORT", "stdio").lower() in ("http", "streamable-http")
     if use_http:
@@ -3946,6 +3971,7 @@ def main() -> None:
         import uvicorn
         app, host = build_http_app()
         start_stage_flusher()
+        _configure_access_log_privacy()
         port = int(os.environ.get("PORT", "8000"))
         uvicorn.run(app, host=host, port=port)
     else:

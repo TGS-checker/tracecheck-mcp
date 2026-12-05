@@ -8,6 +8,8 @@ from starlette.testclient import TestClient
 import server
 
 PUBLIC_KEYS = {"score", "verdict", "issues", "suggestions", "next_step", "come_back"}
+# 0.7.5: same report invite as evaluate_trace; optional when no need-token secret is set.
+REPORT_KEYS = {"need_token", "report_outcome_example", "report_back"}
 
 
 def _client():
@@ -26,7 +28,14 @@ def _assert_public_sample(body: dict):
         assert "weight" not in blob and "threshold" not in blob
         return
     assert body.get("error") in (None, ""), body
-    assert set(body) == PUBLIC_KEYS, sorted(body)
+    extra = set(body) - PUBLIC_KEYS
+    assert extra <= REPORT_KEYS, sorted(body)
+    assert PUBLIC_KEYS <= set(body), sorted(body)
+    if body.get("need_token"):
+        assert body.get("report_back") and body.get("report_outcome_example")
+        assert body["report_outcome_example"]["arguments"]["need_token"] == body["need_token"]
+    if body.get("report_back"):
+        assert body["report_back"] == server.REPORT_BACK or body["report_back"] == server.REPORT_BACK + server.REPORT_BACK_EXAMPLE_NOTE
     assert isinstance(body["score"], int) and 0 <= body["score"] <= 100
     assert body["verdict"] == "fix_first"
     assert "expected_check_missing" in _codes(body)
