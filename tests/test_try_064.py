@@ -114,11 +114,12 @@ def test_post_try_run_scores_the_canned_job_and_ignores_the_body():
     _assert_public_sample(body)
     _assert_public_sample(again.json())
     assert "steal" not in buf.getvalue()
-    lines = [row for row in buf.getvalue().splitlines() if row.startswith("TRACECHECK_CALL ")]
+    marker = server.log_line_prefix("call") + " "
+    lines = [row for row in buf.getvalue().splitlines() if row.startswith(marker)]
     if body.get("reason") == "scoring_unavailable":
         assert lines == []
         return
-    logged = json.loads(lines[0].split("TRACECHECK_CALL ", 1)[1])
+    logged = json.loads(lines[0].split(marker, 1)[1])
     assert logged["agent_name"] == "tracecheck-try-demo"
     assert logged["agent_kind"] == "own_test"
     assert logged["origin"] == "synthetic"

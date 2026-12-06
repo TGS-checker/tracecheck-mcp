@@ -43,13 +43,13 @@ Rails checks, `/health`, `/try` (the page), and the MCP and A2A endpoints run. A
 
 Install the private package in the same environment (`pip install -e /path/to/tracecheck-scoring`), then start `server.py`. To use the tuned file locally, set `TRACECHECK_SCORING_CONFIG_PATH` to a path outside this repository. Do not commit that file.
 
-## Call log file
+## Data directory
 
-The host appends one private log line per check (codes and counts only; see the data policy). The path comes from `TRACECHECK_LOG_FILE`.
+The host appends one private log line per check (codes and counts only; see the data policy) to `calls.jsonl` in its data directory. The directory comes from `TRACECHECK_DATA_DIR`.
 
-- The Docker image sets `TRACECHECK_LOG_FILE=/data/calls.jsonl`. The hosted service uses that image variable. You do not need to set it in the dashboard unless you want a different path.
-- When the variable is unset (a local `python server.py` start), the host writes to `~/.tracecheck/calls.jsonl`.
-- Tests and examples point the same variable at a file next to themselves so they do not touch the default path.
+- The Docker image sets `TRACECHECK_DATA_DIR=/data`. The hosted service uses that image variable. You do not need to set it in the dashboard unless you want a different directory.
+- When the variable is unset (a local `python server.py` start), the host uses `~/.tracecheck/`.
+- Tests point the same variable at a directory next to themselves so they do not touch the default.
 
 If you want the file to survive a container replacement, mount a persistent volume at `/data` (or point the variable at that volume). The process also writes the same line to its process log stream.
 

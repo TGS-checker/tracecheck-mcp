@@ -136,7 +136,7 @@ The hosted service scores a rails v1 call and returns a 0-100 result, a verdict,
 ## Tools
 | Tool | Purpose |
 |---|---|
-| `evaluate_trace(goal, trace, outcome, expected_checks, goal_other?, open_blockers?, out_of_scope?, in_scope?, agent_name?, agent_id?, previous_rating?, previous_need_id?)` | Scores a rails v1 call. Returns `{score, verdict, dimensions, issues[{code,text}], suggestions[{id,text,effectiveness}], summary, need_id, previous_linked, agent_id, checks, benchmark, progress?, privacy_mode, version, scoring_version}` |
+| `evaluate_trace(goal, trace, outcome, expected_checks, goal_other?, open_blockers?, out_of_scope?, in_scope?, agent_name?, agent_id?, previous_rating?, previous_need_id?)` | Scores a rails v1 call. Returns `{score, verdict, issues[{code,text}], suggestions[{id,text,effectiveness}], summary, need_id, previous_linked, agent_id, checks, benchmark, progress?, privacy_mode, version, scoring_version}` |
 | `try_tracecheck()` | One call, no trace. A ready-made sample returns a real score and a verdict, plus the next step: put the rails v1 instruction in the coordinator, then call `evaluate_trace` with your own rails trace. |
 | `get_trace_schema()` | Returns the input format and a copyable example |
 

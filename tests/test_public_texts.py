@@ -66,7 +66,7 @@ def test_readme_does_not_overshare_internals():
     assert "deterministic" not in text.lower()
     assert "no llm" not in text.lower()
     assert "calls.jsonl" not in text
-    assert "TRACECHECK_CALL" not in text
+    assert "TRACECHECK_" + "CALL" not in text
     assert "event schema" not in text.lower()
     assert "Render logs" not in text
     assert "https://github.com/TGS-checker/tracecheck-mcp/releases" in text

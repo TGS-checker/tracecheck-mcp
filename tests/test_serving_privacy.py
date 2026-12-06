@@ -24,7 +24,7 @@ def test_serving_json_is_aggregate_only():
     text = json.dumps(data)
     assert not re.search(r"ag_[0-9a-f]{12}", text)
     assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text)
-    assert "pod-geldverdiener" not in text
+    assert "agent_name" not in text
     for row in data.get("benchmarks", {}).values():
         assert row["n"] >= data["min_n"]["benchmark"]
     for row in data.get("fixes", {}).values():

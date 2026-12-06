@@ -21,3 +21,4 @@ scoring.json
 scoring-golden*.json
 *scoring*private*
 secrets/
+tests/.data/

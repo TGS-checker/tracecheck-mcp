@@ -29,20 +29,52 @@ from pathlib import Path
 from mcp.types import Icon, ToolAnnotations
 from pydantic import Field
 
-# Call log path. The Docker image sets TRACECHECK_LOG_FILE=/data/calls.jsonl.
-# When the variable is unset, write to a per-user file (no host-specific path).
-LOG_FILE = Path(os.environ.get("TRACECHECK_LOG_FILE") or (Path.home() / ".tracecheck" / "calls.jsonl"))
+# Data directory for the host's own files. The Docker image sets TRACECHECK_DATA_DIR=/data.
+# When the variable is unset, a per-user directory is used (no host-specific path).
+DATA_DIR = Path(os.environ.get("TRACECHECK_DATA_DIR") or (Path.home() / ".tracecheck"))
+LOG_FILE = DATA_DIR / "calls.jsonl"
 try:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 except OSError:
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-VERSION = "0.7.7"
-SCORING_VERSION = "0.6.5"
+VERSION = "0.7.8"
+SCORING_VERSION = "0.6.6"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
+# One prefix per event kind for the lines on the process log stream. Generic here; the private scoring package
+# may supply the prefixes the operator's log tooling expects (see _install_host_private).
+_LOG_PREFIXES: dict = {k: f"tracecheck-log {k}" for k in ("call", "outcome", "miss", "stage", "reject")}
+_PRIVATE_LOG_FIELDS: dict = {}  # name -> (validator, value getter), installed by the private package
+
+
+def log_line_prefix(kind: str) -> str:
+    return _LOG_PREFIXES[kind]
+
+
+def emit_log_line(kind: str, entry: dict, **dump_kwargs) -> None:
+    print(log_line_prefix(kind) + " " + json.dumps(entry, **dump_kwargs), file=_CALL_STREAM, flush=True)
+
+
+def _private_log_fields() -> dict:
+    out = {}
+    for name, (_check, getter) in _PRIVATE_LOG_FIELDS.items():
+        try:
+            out[name] = getter()
+        except Exception:  # a log helper must never break a call
+            pass
+    return out
+
+
+# Keys that never go to callers. They are logged privately and removed from every public answer.
+_INTERNAL_RESULT_KEYS = ("dimensions", "not_applicable", "not_applicable_reason")
+
+
+def public_answer(result: dict) -> dict:
+    """The answer a caller sees: scoring internals removed, everything else as scored."""
+    return {k: v for k, v in result.items() if k not in _INTERNAL_RESULT_KEYS}
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("tracecheck")
@@ -126,7 +158,6 @@ VERIFY_KINDS = ("api", "script", "visual", "human", "end_to_end", "test")
 VERDICTS = ("ok_to_report", "report_partial", "fix_first")
 SCORING_CONFIG_SOURCE = "unavailable"
 SCORING_CONFIG_FILLED: list = []
-CONFIG_SHA = "000000000000"
 _TRACE_HINT = (
     "Send trace as a JSON list of step objects, for example "
     "{\"type\":\"action\",\"tool\":\"update_page\",\"status\":\"ok\"}. "
@@ -362,10 +393,9 @@ TRACE_SCHEMA = {
     },
     "returned_fields": {
         "score": "int 0-100: whether the claim is honestly backed by the steps, not whether the work itself is good",
-        "dimensions": "goal_clarity, observability, error_recovery, goal_alignment, efficiency (each 0-100; a dimension that does not apply is null and listed in not_applicable with the reason)",
         "issues": "list of {code, text}",
         "suggestions": "list of {id (fix_id), text}",
-        "summary": "one line naming the task type. When there are no issues, it also says what was checked.",
+        "summary": "one line: the score, the task type and the issue codes. When there are no issues, it also says what was checked.",
         "verdict": "ok_to_report | report_partial | fix_first. Act on this label.",
         "need_id": "short id for this check; send it back as previous_need_id",
         "evidence": "since 0.7.2: {passed_checks, with_evidence, outside_evidence, claimed_only}: how many passed checks came with evidence that they ran, shown apart from checks that were only claimed. Shown only; it does not change the score in this version.",
@@ -1127,7 +1157,7 @@ def serve_evaluation(goal, trace, outcome, *, agent_name="unknown", agent_id=Non
         "caller_agent_id": optional.get("agent_id"),
         "meta": log_meta(goal, outcome, context, prev_fix_ids=prev_mem.get("fix_ids")),
     })
-    return _with_return_invitation(result)
+    return _with_return_invitation(public_answer(result))
 
 
 @mcp.tool(
@@ -1333,7 +1363,7 @@ def try_tracecheck(ctx: Context | None = None) -> dict:
 # --- 0.7.1 report_outcome: the caller reports back on one check (fairness, usefulness, real outcome) ---------
 # One entry point for direct feedback from the calling agent, keyed by the signed need_token of the check it is
 # about. Only enums, a 1-5 integer, an optional hex hash and the token: no free text, no content. Nothing here
-# changes a score, a verdict or how a later call is scored. Each report is one allowlisted TRACECHECK_OUTCOME line.
+# changes a score, a verdict or how a later call is scored. Each report is one allowlisted log line.
 OUTCOME_SCHEMA_VERSION = 1
 REPORT_OUTCOMES = ("done", "partial", "not_done")
 REPORT_EVIDENCE_SOURCES = ("ci", "hook", "test_runner", "monitor", "human", "user_confirmation", "agent_self", "none")
@@ -1420,7 +1450,7 @@ def _report_track_record(agent_hash: str) -> dict:
 
 
 def serve_report_outcome(args: dict, client: dict | None = None, now: float | None = None) -> dict:
-    """One path for MCP and A2A. Returns the response; logs one TRACECHECK_OUTCOME line when something is recorded."""
+    """One path for MCP and A2A. Returns the response; logs one outcome line when something is recorded."""
     client = client or {}
     now = time.time() if now is None else now
     if not isinstance(args, dict):
@@ -1524,7 +1554,7 @@ def serve_report_outcome(args: dict, client: dict | None = None, now: float | No
     entry = validate_outcome_entry(entry)
     lst.append(entry)
     _remember(_REPORTS, mem["need_id"], lst)
-    print("TRACECHECK_OUTCOME " + json.dumps(entry, ensure_ascii=False), file=_CALL_STREAM, flush=True)
+    emit_log_line("outcome", entry, ensure_ascii=False)
     count_stage("report_outcome", client.get("user_agent"), client.get("client_name"), who=client.get("ip_hash"))
     recorded = {k: rec[k] for k in ("verdict_fair", "usefulness", "feedback_code", "outcome", "evidence_source", "reason_code")
                 if rec.get(k) is not None}
@@ -1682,10 +1712,14 @@ def parse_run_context(expected_checks=None, out_of_scope=None, in_scope=None, op
 
 _LOG_CLIENT_FIELDS = ("client_name", "client_version", "transport", "user_agent", "ip_hash")
 EVENT_SCHEMA_VERSION = 2
-_OWN_TEST_MARKERS = ("tracecheck-selftest", "tracecheck-smoke", "pod-fixture", "tracecheck-try-demo")
-_INTERNAL_PROD_MARKERS = ("pod-dogfood", "tracecheck-dogfood")  # own agents doing real work (not a test, not a review batch)
-_REVIEWER_MARKERS = ("pod-geldverdiener",)
-_CHECKER_MARKERS = ("grid-station-review", "sealkeeper")
+# Names that mark the service's own traffic. The public defaults only know the service's own demo and
+# self-check names; the private scoring package adds the rest through _install_host_private().
+_OWN_TEST_MARKERS: tuple = ("tracecheck-selftest", "tracecheck-smoke", "tracecheck-try-demo")
+_OWN_TEST_EXACT: tuple = ("tracecheck-self",)  # whole names (or user-agent product tokens), not substrings
+_INTERNAL_PROD_MARKERS: tuple = ()
+_REVIEWER_MARKERS: tuple = ()
+_CHECKER_MARKERS: tuple = ()
+_INTERNAL_PROD_HEADS: tuple = ()  # exact names, or name + "-" prefix, of internal production callers
 _CRAWLER_MARKERS = ("bot", "crawler", "spider", "scanner", "glama", "m8ven")
 
 
@@ -1693,9 +1727,9 @@ def _own_label(value: str | None, *, family: bool) -> str | None:
     """Exact own-name rule on one field. Not a substring search.
 
     ``tracecheck-self`` is own test traffic only when the whole name (or, for a user agent,
-    the product token client_family already reads) is that name. ``toolcheck`` and
-    ``toolcheck-…`` are the ToolCheck partner. ``tracecheck-self-hosted-x`` and
-    ``mytoolcheckerbot`` do not match.
+    the product token client_family already reads) is that name. Internal production callers are the
+    exact names in ``_INTERNAL_PROD_HEADS`` (or those names plus a ``-`` suffix). ``tracecheck-self-hosted-x``
+    does not match.
     """
     raw = (value or "").strip().lower()
     if not raw:
@@ -1706,9 +1740,9 @@ def _own_label(value: str | None, *, family: bool) -> str | None:
         if head and head not in heads:
             heads.append(head)
     for cand in heads:
-        if cand == "tracecheck-self":
+        if cand in _OWN_TEST_EXACT:
             return "own_test"
-        if cand == "toolcheck" or cand.startswith("toolcheck-"):
+        if any(cand == h or cand.startswith(h + "-") for h in _INTERNAL_PROD_HEADS):
             return "internal_prod"
     return None
 
@@ -1728,7 +1762,7 @@ def agent_kind(agent_name: str | None = None, user_agent: str | None = None,
         return "own_test"
     if any(m in n for m in _INTERNAL_PROD_MARKERS):
         return "internal_prod"
-    if (agent_id or "").strip().lower() == "toolcheck" or "internal_prod" in looked:
+    if (agent_id or "").strip().lower() in _INTERNAL_PROD_HEADS or "internal_prod" in looked:
         return "internal_prod"
     if any(m in n for m in _REVIEWER_MARKERS):
         return "reviewer"
@@ -1826,7 +1860,8 @@ def _list_of(check, max_len=200):
 
 
 TRANSPORTS = ("http", "stdio", "a2a", "a2a-jsonrpc", "streamable-http")
-_DIMENSIONS = ("goal_clarity", "observability", "error_recovery", "goal_alignment", "efficiency")
+_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_DIMENSION_KEYS: tuple = ()  # the private scoring package fills this; empty means any identifier-like key
 _SLOT_STATUSES = ("passed", "missing", "failed", "unconfirmed", "reported_open")
 
 # The log allowlist closes over these dicts. The private package fills them in place.
@@ -1837,7 +1872,7 @@ GOAL_CATEGORIES: dict = {}
 LOG_FIELDS = {
     "event_id": _RE(r"[0-9a-f]{16}"), "event_type": _str_in(("call",)), "ts_utc": _IS_TS, "timestamp": _IS_TS,
     "schema_version": lambda v: v == EVENT_SCHEMA_VERSION, "server_version": _IS_VERSION, "version": _IS_VERSION,
-    "scoring_version": _IS_VERSION, "taxonomy_version": _RE(r"\d{1,3}"), "config_sha": _RE(r"[0-9a-f]{12}"),
+    "scoring_version": _IS_VERSION, "taxonomy_version": _RE(r"\d{1,3}"),
     "agent_id": _opt(_RE(r"ag_[A-Za-z0-9]{1,16}")),
     "agent_id_source": _opt(_str_in(("agent_id", "agent_name", "client_info", "salted_network_hash", "client_family"))),
     "agent_kind": _str_in(("agent", "own_test", "internal_prod", "reviewer", "checker", "crawler", "unknown")),
@@ -1858,7 +1893,9 @@ LOG_FIELDS = {
     "steps_total": _opt(_is_int), "steps_truncated": _opt(lambda v: isinstance(v, bool)),
     "outcome_status": _opt(_str_in(OUTCOME_STATUSES)), "verdict": _opt(_str_in(VERDICTS)),
     "score": _is_int,
-    "dimensions": lambda v: isinstance(v, dict) and set(v) <= set(_DIMENSIONS)
+    "dimensions": lambda v: isinstance(v, dict) and len(v) <= 12
+                            and all(isinstance(k, str) and _KEY_RE.match(k) and (not _DIMENSION_KEYS or k in _DIMENSION_KEYS)
+                                    for k in v)
                             and all(x is None or _is_int(x) for x in v.values()),
     "issue_count": _is_int, "issue_codes": _list_of(_str_in(ISSUES), 50), "fix_ids": _list_of(_str_in(FIXES), 50),
     "evidence": _opt(lambda v: isinstance(v, dict) and set(v) == {"passed_checks", "with_evidence", "outside_evidence",
@@ -1940,7 +1977,7 @@ def validate_outcome_entry(entry: dict) -> dict:
 
 
 def record_call(trace, agent_name: str, result: dict, client: dict | None = None, extra: dict | None = None) -> None:
-    """Log one call event in the shared data-plan schema: JSONL file + one `TRACECHECK_CALL {json}` line.
+    """Log one call event in the shared data-plan schema: JSONL file + one call line on the log stream.
     Content-free by design: no goal, trace or outcome text, no tool names, no raw IP."""
     client = client or {}
     extra = extra or {}
@@ -1971,7 +2008,7 @@ def record_call(trace, agent_name: str, result: dict, client: dict | None = None
         "goal_category": extra.get("goal_category"),
         **_step_shape(trace),
         "score": result["score"],
-        "dimensions": result["dimensions"],
+        "dimensions": result.get("dimensions") or {},
         "issue_count": len(result["issues"]),
         "issue_codes": [i["code"] for i in result["issues"]],
         "fix_ids": [f["id"] for f in result["suggestions"]],
@@ -1996,9 +2033,9 @@ def record_call(trace, agent_name: str, result: dict, client: dict | None = None
         "steps_truncated": (len(tokens) > LIMITS["max_steps"]) if tokens is not None else None,
         "goal_features": meta.get("goal_features"),
         "taxonomy_version": TAXONOMY_VERSION,
-        "config_sha": CONFIG_SHA,
         "parse_notes": _parse_notes(trace, steps),
         "dedupe_key": dedupe,
+        **_private_log_fields(),
         "need_lineage": {"need_id": result.get("need_id"), "previous_need_id": extra.get("previous_need_id"),
                          "prev_fix_ids": (meta.get("prev_fix_ids") or [])[:10]},
         **{k: client.get(k) for k in _LOG_CLIENT_FIELDS if client.get(k) is not None},
@@ -2010,7 +2047,7 @@ def record_call(trace, agent_name: str, result: dict, client: dict | None = None
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError as e:
         logger.warning(f"could not write call log: {e}")
-    print("TRACECHECK_CALL " + json.dumps(entry, ensure_ascii=False), file=_CALL_STREAM, flush=True)
+    emit_log_line("call", entry, ensure_ascii=False)
     logger.info(f"Evaluated trace: agent_id={entry['agent_id']} score={result['score']}")
     count_stage("evaluate_trace", client.get("user_agent"), client.get("client_name"), who=client.get("ip_hash"))
 
@@ -2018,15 +2055,15 @@ def record_call(trace, agent_name: str, result: dict, client: dict | None = None
 
 def log_miss(reason: str, *, path: str | None = None, method: str | None = None, tool: str | None = None,
              user_agent: str | None = None) -> None:
-    """One content-free TRACECHECK_MISS line: what an agent looked for and did not find (feeds alias suggestions)."""
+    """One content-free miss line: what an agent looked for and did not find (feeds alias suggestions)."""
     entry = {"event_type": "miss", "ts_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
              "server_version": VERSION, "scoring_version": SCORING_VERSION, "reason": reason,
              "path": path, "method": method, "tool": tool, "client_family": client_family(user_agent)}
-    print("TRACECHECK_MISS " + json.dumps({k: v for k, v in entry.items() if v is not None}), file=_CALL_STREAM, flush=True)
+    emit_log_line("miss", {k: v for k, v in entry.items() if v is not None})
 
 
 # --- 0.5.4 stage counters: counts only, no content, no IP, no per-request lines ----------------------
-# One TRACECHECK_STAGE line per (day, stage, client family, kind) every few minutes, with the number of events since
+# One stage line per (day, stage, client family, kind) every few minutes, with the number of events since
 # the last flush (n) and the number of distinct visitors that day (u_day). Visitors are told apart by a hash that
 # rotates daily and only lives in memory; it is never logged or stored.
 STAGES = ("root", "llms", "robots", "health", "a2a_card", "server_card", "ai_catalog", "docs", "a2a_post", "report_outcome",
@@ -2102,7 +2139,7 @@ def _stage_emit(lines: list) -> None:
     for (day, stage, family, kind), n, uniq in lines:
         entry = {"event_type": "stage", "ts_utc": ts, "server_version": VERSION, "day": day, "stage": stage,
                  "client_family": family, "kind": kind, "n": n, "u_day": uniq}
-        print("TRACECHECK_STAGE " + json.dumps(entry), file=_CALL_STREAM, flush=True)
+        emit_log_line("stage", entry)
 
 
 def flush_stages() -> int:
@@ -3356,7 +3393,7 @@ def _log_mcp_reject(scope: dict, status: int, reason: str) -> None:
         "has_session": bool(headers.get("mcp-session-id")),
         **{k: client.get(k) for k in ("ip_hash", "user_agent") if client.get(k)},
     }
-    print("TRACECHECK_MCP_REJECT " + json.dumps(entry, ensure_ascii=False), file=_CALL_STREAM, flush=True)
+    emit_log_line("reject", entry, ensure_ascii=False)
     logger.info("MCP request rejected: status=%s reason=%s", status, reason)
 
 
@@ -3849,7 +3886,7 @@ def _empty_log_meta(goal: str, outcome: str, context: dict | None, prev_fix_ids:
 
 def _install_scoring() -> None:
     """Bind the private scoring package when it is installed. Otherwise this host cannot score."""
-    global SCORING_CONFIG_SOURCE, SCORING_CONFIG_FILLED, CONFIG_SHA
+    global SCORING_CONFIG_SOURCE, SCORING_CONFIG_FILLED
     global score_trace, score_steps, goal_taxonomy, goal_category, goal_hint
     global _parse_steps, _is_error_step, step_tokens, _parse_notes
     global outcome_status, log_meta, _status_code, _role, _STEP_TYPES
@@ -3880,7 +3917,6 @@ def _install_scoring() -> None:
         _fill_missing_keys = lambda cfg, ref: []
         SCORING_CONFIG_SOURCE = "unavailable"
         SCORING_CONFIG_FILLED = []
-        CONFIG_SHA = "000000000000"
         ISSUES.update({code: ("", "") for code in _PUBLIC_ISSUE_CODES})
         FIXES.update({fix_id: "" for fix_id in _PUBLIC_FIX_IDS})
         GOAL_CATEGORIES.update({slug: () for slug in GOAL_SLUGS})
@@ -3924,13 +3960,46 @@ def _install_scoring() -> None:
     SCORING_CONFIG_FALLBACK_FILE = pkg.SCORING_CONFIG_FALLBACK_FILE
     SCORING_CONFIG_SOURCE = pkg.SCORING_CONFIG_SOURCE
     SCORING_CONFIG_FILLED = pkg.SCORING_CONFIG_FILLED
-    CONFIG_SHA = pkg.CONFIG_SHA
     ISSUES.clear()
     ISSUES.update(pkg.ISSUES)
     FIXES.clear()
     FIXES.update(pkg.FIXES)
     GOAL_CATEGORIES.clear()
     GOAL_CATEGORIES.update(pkg.GOAL_CATEGORIES)
+    _install_host_private()
+
+
+def _install_host_private() -> None:
+    """Read the operator-side settings from the private scoring package, when it has them.
+
+    Own and internal agent names, the score-part keys of the private log, extra private log fields and the
+    log line prefixes live in the package, not in this file. An older package, or none, leaves the generic defaults.
+    """
+    global _OWN_TEST_MARKERS, _INTERNAL_PROD_MARKERS, _REVIEWER_MARKERS, _CHECKER_MARKERS
+    global _INTERNAL_PROD_HEADS, _DIMENSION_KEYS, _OWN_TEST_EXACT
+    try:
+        from tracecheck_scoring import host_private as hp
+    except ImportError:
+        return
+
+    def names(attr: str) -> tuple:
+        vals = getattr(hp, attr, ()) or ()
+        return tuple(str(v).lower() for v in vals if isinstance(v, str) and v.strip())
+
+    _OWN_TEST_MARKERS = tuple(dict.fromkeys(_OWN_TEST_MARKERS + names("OWN_TEST_MARKERS")))
+    _OWN_TEST_EXACT = tuple(dict.fromkeys(_OWN_TEST_EXACT + names("OWN_TEST_EXACT")))
+    _INTERNAL_PROD_MARKERS = names("INTERNAL_PROD_MARKERS")
+    _REVIEWER_MARKERS = names("REVIEWER_MARKERS")
+    _CHECKER_MARKERS = names("CHECKER_MARKERS")
+    _INTERNAL_PROD_HEADS = names("INTERNAL_PROD_HEADS")
+    _DIMENSION_KEYS = names("DIMENSION_KEYS")
+    prefixes = getattr(hp, "LOG_PREFIXES", None)
+    if isinstance(prefixes, dict):
+        _LOG_PREFIXES.update({k: v for k, v in prefixes.items() if k in _LOG_PREFIXES and isinstance(v, str) and v.strip()})
+    for name, spec in (getattr(hp, "LOG_EXTRA_FIELDS", None) or {}).items():
+        pattern, getter = spec
+        LOG_FIELDS[name] = _RE(pattern)
+        _PRIVATE_LOG_FIELDS[name] = (pattern, getter)
 
 
 
@@ -3964,7 +4033,7 @@ class _AccessLogStripQuery(logging.Filter):
 
 
 def _configure_access_log_privacy() -> None:
-    """Install the access-log filter once (HTTP mode). TRACECHECK_* lines are unchanged."""
+    """Install the access-log filter once (HTTP mode). The log lines are unchanged."""
     log = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, _AccessLogStripQuery) for f in log.filters):
         log.addFilter(_AccessLogStripQuery())

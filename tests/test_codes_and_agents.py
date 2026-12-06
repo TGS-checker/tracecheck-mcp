@@ -72,4 +72,4 @@ def test_miss_is_logged_without_content(monkeypatch):
     app, _ = server.build_http_app()
     TestClient(app).get("/v2/evaluate?secret=abc")
     err = buf.getvalue()
-    assert "TRACECHECK_MISS" in err and "secret=abc" not in err
+    assert server.log_line_prefix("miss") in err and "secret=abc" not in err

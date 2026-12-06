@@ -50,8 +50,9 @@ def _minted(agent="report-test-agent", verdict="report_partial", score=84, clien
     return {"need_token": server.issue_need_token(mem), "need_id": mem["need_id"], "verdict": verdict, "score": score}
 
 
-def _lines(stream, marker="TRACECHECK_OUTCOME"):
-    return [json.loads(l[len(marker) + 1:]) for l in stream.getvalue().splitlines() if l.startswith(marker + " ")]
+def _lines(stream):
+    marker = server.log_line_prefix("outcome") + " "
+    return [json.loads(l[len(marker):]) for l in stream.getvalue().splitlines() if l.startswith(marker)]
 
 
 def test_report_back_wording_and_ready_made_example():
