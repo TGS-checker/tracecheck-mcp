@@ -79,6 +79,15 @@ Example call (`evaluate_trace` arguments):
 
 Copy-paste integrations with a stable `agent_id`: [integrations/](integrations/).
 
+## Check at the end of a run (copy-paste)
+
+Your "done" is only your word. These snippets send one rails-v1 trace at the end of a run and act on the verdict (`ok_to_report`, `report_partial`, or `fix_first`). No content, no API key.
+
+- Python MCP client (needs `pip install "mcp>=2.3"`): [examples/evaluate_end_of_run.py](examples/evaluate_end_of_run.py)
+- Plain HTTP (curl, MCP or A2A): [examples/evaluate_end_of_run.sh](examples/evaluate_end_of_run.sh)
+
+Keep `need_token` from the reply and send a later, improved trace with `previous_need_token` so the before/after comparison survives a restart (valid 7 days). Ready-made fixtures to practice locally: [examples/](examples/).
+
 ## Use with your framework
 
 Copy-paste config plus a "call `evaluate_trace` before reporting success" instruction: [LangChain / LangGraph](docs/integrations/langchain.md) · [CrewAI](docs/integrations/crewai.md) · [OpenAI Agents SDK](docs/integrations/openai-agents.md) · [Claude Code / Desktop / Cursor](docs/integrations/claude.md)
@@ -110,7 +119,7 @@ curl -s -X POST https://tracecheck-mcp.onrender.com/a2a/message:send -H 'Content
 ```
 The response includes `score`, `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), `issues`, `suggestions`, `summary` (names the task type; on a clean run, what was checked), `need_id`, `previous_linked` (`true` or `false`, and `linked_need_id` when `true`), `checks`, `version` and `scoring_version`. Act on `verdict`.
 
-**For agents:** after a multi-step task, send `goal` + `trace` + `outcome`. You get back a score from 0 to 100, a `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), five sub-scores (goal_clarity, observability, error_recovery, goal_alignment, efficiency), the issues found and up to 5 concrete fixes. The score checks whether the 'done' claim is honestly backed by verification, not whether the work itself is good.
+**For agents:** after a multi-step task, send `goal` + `trace` + `outcome`. You get back a score from 0 to 100, a `verdict` (`ok_to_report`, `report_partial`, or `fix_first`), the issues found and concrete fixes. The score checks whether the 'done' claim is honestly backed by verification, not whether the work itself is good.
 
 **The loop:** run task → `evaluate_trace` → apply suggestions → re-run → `evaluate_trace` again and compare.
 
@@ -118,7 +127,7 @@ The response includes `score`, `verdict` (`ok_to_report`, `report_partial`, or `
 
 The score (0-100) says whether the outcome you claimed is honestly backed by the steps you sent: verification, recovery, scope, and the claim itself. **It does not say whether the work itself is good.** A high score is not a review of the output; a lower score after an honest partial is not a failing grade on the work.
 
-Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply the suggestions, then call again with `previous_need_id` set to the previous `need_id`. The score says whether the claim is honestly backed by the steps, not whether the work itself is good.
+Follow `verdict`: `ok_to_report`, `report_partial`, or `fix_first`. Apply the suggestions, then call again with `previous_need_token` (survives a restart, valid 7 days) or `previous_need_id`. The score says whether the claim is honestly backed by the steps, not whether the work itself is good.
 
 ## Scoring
 

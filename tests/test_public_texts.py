@@ -117,3 +117,27 @@ def test_signboards_do_not_name_log_env():
         ("registry", server.REGISTRY_DESCRIPTION),
     ):
         assert env_name not in text, label
+
+
+def test_signboards_do_not_list_scoring_dimensions():
+    """README and other signboards may say a score and a verdict come back, not the dimension ids."""
+    needles = ("goal_clarity", "five sub-scores", "five sub scores")
+    for name in ("README.md", "llms.txt", "agent-card.json", "server.json"):
+        text = (ROOT / name).read_text()
+        for needle in needles:
+            assert needle not in text, f"{name}: {needle}"
+
+
+def test_public_tree_does_not_name_log_env_outside_host_docs():
+    """The log-path env var may appear in the host, Dockerfile, hosting docs and tests, not in examples or signboards."""
+    env_name = "TRACECHECK_" + "LOG_FILE"
+    allowed_exact = {"docs/hosting.md", "docs/data-policy.md", "server.py", "Dockerfile"}
+    allowed_prefixes = ("tests/", "scripts/")
+    hits = []
+    for path, text in _iter_public_text_files():
+        rel = str(path.relative_to(ROOT)).replace("\\", "/")
+        if rel in allowed_exact or rel.startswith(allowed_prefixes):
+            continue
+        if env_name in text:
+            hits.append(rel)
+    assert not hits, "log-env leftovers:\n" + "\n".join(hits)
