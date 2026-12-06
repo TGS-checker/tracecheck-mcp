@@ -1,4 +1,4 @@
-"""Check TRACECHECK_CALL lines against the 0.6.0 allowlist (and optional canary strings).
+"""Check call log lines against the 0.6.0 allowlist (and optional canary strings).
 
 Usage: python scripts/check_log_line.py <file with log lines | -> [--canary TEXT ...]
 Exit 0 when every call line passes: only allowlisted fields, every value in its allowed shape, no canary text.
@@ -10,7 +10,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-os.environ.setdefault("TRACECHECK_LOG_FILE", os.devnull)
+os.environ.setdefault("TRACECHECK_DATA_DIR", os.path.join(os.environ.get("TMPDIR", "/tmp"), "tracecheck-check-log-line"))
 import server  # noqa: E402
 
 
@@ -24,11 +24,12 @@ def main(argv):
             args.append(a)
     text = sys.stdin.read() if not args or args[0] == "-" else pathlib.Path(args[0]).read_text()
     bad, n = 0, 0
+    marker = server.log_line_prefix("call") + " "
     for no, raw in enumerate(text.splitlines(), start=1):
-        if "TRACECHECK_CALL " not in raw:
+        if marker not in raw:
             continue
         n += 1
-        entry = json.loads(raw.split("TRACECHECK_CALL ", 1)[1])
+        entry = json.loads(raw.split(marker, 1)[1])
         problems = sorted(k for k in entry if k not in server.LOG_FIELDS)
         checked = server.validate_log_entry(entry)
         problems += [k for k in checked.get("log_dropped", []) if k not in problems]
@@ -42,7 +43,7 @@ def main(argv):
         else:
             print(f"line {no}: ok (schema {entry.get('schema_version')}, {len(entry)} fields)")
     if not n:
-        print("no TRACECHECK_CALL lines found")
+        print("no call log lines found")
         return 1
     return 1 if bad else 0
 

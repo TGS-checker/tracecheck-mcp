@@ -132,7 +132,7 @@ def test_result_carries_a_privacy_block():
 
 
 def test_agent_name_is_logged_only_when_it_is_an_identifier():
-    assert server._log_agent_name("pod-fixture-gw") == "pod-fixture-gw"
+    assert server._log_agent_name("ci-fixture-gw") == "ci-fixture-gw"
     assert server._log_agent_name("please summarise my private notes") == "other"
     assert server._log_agent_name(None) == "unknown"
     assert server._log_agent_name("x" * 80) == "other"
@@ -149,7 +149,7 @@ def test_call_log_line_has_exactly_the_documented_fields(capsys, monkeypatch):
     server.record_call("action:search ok > verify passed", "my secret agent name with spaces", res,
                        {"user_agent": "pytest/1", "ip_hash": "abc"}, {"agent_id": "ag_x"})
     line = server._CALL_STREAM.getvalue().strip()
-    entry = json.loads(line.split(" ", 1)[1])
+    entry = json.loads(line.split(server.log_line_prefix("call") + " ", 1)[1])
     assert entry["agent_name"] == "other"
     assert set(entry) >= set(DOCUMENTED_CALL_FIELDS)
     doc = (ROOT / "docs" / "data-policy.md").read_text()
@@ -174,7 +174,8 @@ def stage(monkeypatch):
 
 
 def _lines(out):
-    return [json.loads(l.split(" ", 1)[1]) for l in out.getvalue().splitlines() if l.startswith("TRACECHECK_STAGE ")]
+    marker = server.log_line_prefix("stage") + " "
+    return [json.loads(l[len(marker):]) for l in out.getvalue().splitlines() if l.startswith(marker)]
 
 
 def test_stage_counters_count_discovery_and_mcp_steps(stage):

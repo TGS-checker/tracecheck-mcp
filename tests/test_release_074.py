@@ -24,6 +24,12 @@ def _client():
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def _synthetic_internal_partner(monkeypatch):
+    """The public host ships no internal names. These tests install one made-up partner name."""
+    monkeypatch.setattr(server, "_INTERNAL_PROD_HEADS", ("partnerx",))
+
+
 def _origin(kind: str) -> str:
     return server._ORIGIN_BY_KIND.get(kind, "unknown")
 
@@ -43,26 +49,26 @@ def test_tracecheck_self_is_not_a_substring_marker():
     assert server.agent_kind("tracecheck-selftest-x", "Mozilla/5.0") == "own_test"
 
 
-@pytest.mark.parametrize("name", ["toolcheck", "ToolCheck", "TOOLCHECK", "toolcheck-partner", "ToolCheck-Bot"])
-def test_toolcheck_name_is_internal_not_external(name):
+@pytest.mark.parametrize("name", ["partnerx", "PartnerX", "PARTNERX", "partnerx-partner", "PartnerX-Bot"])
+def test_partnerx_name_is_internal_not_external(name):
     kind = server.agent_kind(name, None)
     assert kind == "internal_prod"
     assert _origin(kind) == "internal_prod"
     assert _origin(kind) != "external"
 
 
-def test_toolcheck_substring_and_unrelated_names_stay_external():
-    for name in ("mytoolcheckerbot", "not-toolcheck", "toolchecker", "school-content-agent"):
+def test_partnerx_substring_and_unrelated_names_stay_external():
+    for name in ("mypartnerxbot", "not-partnerx", "partnerxer", "school-content-agent"):
         kind = server.agent_kind(name, None)
         assert kind == "agent", name
         assert _origin(kind) == "external"
 
 
-def test_toolcheck_agent_id_is_internal_and_not_logged_raw():
-    assert server.agent_kind("visitor-bot", None, agent_id="toolcheck") == "internal_prod"
-    assert server.agent_kind("visitor-bot", None, agent_id="ToolCheck") == "internal_prod"
-    assert server.agent_kind("visitor-bot", None, agent_id="toolcheck-other") == "agent"
-    assert server.agent_kind("mytoolcheckerbot", None, agent_id="mytoolcheckerbot") == "agent"
+def test_partnerx_agent_id_is_internal_and_not_logged_raw():
+    assert server.agent_kind("visitor-bot", None, agent_id="partnerx") == "internal_prod"
+    assert server.agent_kind("visitor-bot", None, agent_id="PartnerX") == "internal_prod"
+    assert server.agent_kind("visitor-bot", None, agent_id="partnerx-other") == "agent"
+    assert server.agent_kind("mypartnerxbot", None, agent_id="mypartnerxbot") == "agent"
     res = {"score": 1, "dimensions": {}, "issues": [], "suggestions": [], "privacy_mode": True}
     buf = io.StringIO()
     old = server._CALL_STREAM
@@ -71,36 +77,36 @@ def test_toolcheck_agent_id_is_internal_and_not_logged_raw():
         server.record_call(
             [{"type": "final"}], "visitor-bot", res,
             {"user_agent": "pytest/1"},
-            {"agent_id": "ag_bbbbbbbbbbbb", "caller_agent_id": "toolcheck"},
+            {"agent_id": "ag_bbbbbbbbbbbb", "caller_agent_id": "partnerx"},
         )
     finally:
         server._CALL_STREAM = old
-    entry = json.loads(buf.getvalue().split("TRACECHECK_CALL ", 1)[1])
+    entry = json.loads(buf.getvalue().split(server.log_line_prefix("call") + " ", 1)[1])
     assert entry["agent_kind"] == "internal_prod"
     assert entry["origin"] == "internal_prod"
     assert entry["origin"] != "external"
     blob = json.dumps(entry)
-    assert "toolcheck" not in blob
+    assert "partnerx" not in blob
     assert "caller_agent_id" not in blob
 
 
 def test_own_name_rule_on_client_name_and_user_agent():
     assert server.agent_kind("visitor", None, client_name="tracecheck-self") == "own_test"
     assert server.agent_kind("visitor", None, client_name="Tracecheck-Self/1.2") == "own_test"
-    assert server.agent_kind("visitor", None, client_name="toolcheck") == "internal_prod"
-    assert server.agent_kind("visitor", None, client_name="toolcheck-ci/3") == "internal_prod"
-    assert server.agent_kind("visitor", None, client_name="mytoolcheckerbot") == "agent"
+    assert server.agent_kind("visitor", None, client_name="partnerx") == "internal_prod"
+    assert server.agent_kind("visitor", None, client_name="partnerx-ci/3") == "internal_prod"
+    assert server.agent_kind("visitor", None, client_name="mypartnerxbot") == "agent"
     assert server.agent_kind("visitor", None, client_name="tracecheck-self-hosted-x") == "agent"
     assert server.agent_kind(None, "tracecheck-self/9") == "own_test"
     assert server.agent_kind(None, "TRACECHECK-SELF") == "own_test"
-    assert server.agent_kind("visitor", "ToolCheck/2.0") == "internal_prod"
-    assert server.agent_kind("visitor", "toolcheck-agent/1") == "internal_prod"
-    assert server.agent_kind("visitor", "mytoolcheckerbot/1.0") == "agent"
-    assert _origin(server.agent_kind("visitor", "mytoolcheckerbot/1.0")) == "external"
+    assert server.agent_kind("visitor", "PartnerX/2.0") == "internal_prod"
+    assert server.agent_kind("visitor", "partnerx-agent/1") == "internal_prod"
+    assert server.agent_kind("visitor", "mypartnerxbot/1.0") == "agent"
+    assert _origin(server.agent_kind("visitor", "mypartnerxbot/1.0")) == "external"
     assert server._stage_kind("tracecheck-self/1") == "own_test"
-    assert server._stage_kind("toolcheck-bot/1", None) == "internal_prod"
-    assert server._stage_kind("Mozilla/5.0", "toolcheck") == "internal_prod"
-    assert server._stage_kind("Mozilla/5.0", "mytoolcheckerbot") == "client"
+    assert server._stage_kind("partnerx-bot/1", None) == "internal_prod"
+    assert server._stage_kind("Mozilla/5.0", "partnerx") == "internal_prod"
+    assert server._stage_kind("Mozilla/5.0", "mypartnerxbot") == "client"
 
 
 def test_glama_json_matches_the_repo_file():
@@ -225,8 +231,9 @@ def test_guided_hits_are_logged_without_personal_data(monkeypatch):
         client.get("/foo?email=ada@example.com")
     text = buf.getvalue()
     assert "secret-token" not in text and "ada@example.com" not in text
-    assert "TRACECHECK_MISS" in text
-    reasons = [json.loads(line.split(" ", 1)[1])["reason"] for line in text.splitlines() if line.startswith("TRACECHECK_MISS ")]
+    marker = server.log_line_prefix("miss") + " "
+    assert marker in text
+    reasons = [json.loads(line[len(marker):])["reason"] for line in text.splitlines() if line.startswith(marker)]
     assert "guided" in reasons
     assert "unknown_path" in reasons
 

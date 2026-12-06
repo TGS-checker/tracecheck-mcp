@@ -101,9 +101,10 @@ def test_mcp_reject_logs_reason_and_returns_help(client):
     assert r.status_code >= 400
     assert_actionable(r.json())
     logged = buf.getvalue()
-    assert "TRACECHECK_MCP_REJECT" in logged
-    line = next(l for l in logged.splitlines() if "TRACECHECK_MCP_REJECT" in l)
-    payload = json.loads(line.split("TRACECHECK_MCP_REJECT", 1)[1])
+    marker = server.log_line_prefix("reject")
+    assert marker in logged
+    line = next(l for l in logged.splitlines() if marker in l)
+    payload = json.loads(line.split(marker, 1)[1])
     assert "reason" in payload and payload["reason"]
     assert payload.get("status") == r.status_code
     assert "not-json" not in line

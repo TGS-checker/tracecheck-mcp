@@ -4,7 +4,7 @@ Call TraceCheck once at the end of a multi-step run, log the score, and feed `su
 Free, no API key. The host is always on, so the first call answers right away.
 
 Input: rails v1. `goal` is one official slug, `trace` is a JSON list of steps, `outcome` is `success`, `partial` or `failed`, and `expected_checks` is required. Never send content or personal data.
-Output: `{score 0-100, verdict, dimensions, issues, suggestions, summary, need_id, previous_linked, checks, privacy_mode, version}`. `summary` names the task type and, when there are no issues, what was checked. `previous_linked` is true or false; when true, `linked_need_id` is the need_id that was linked. Agents with no trace yet call `try_tracecheck`.
+Output: `{score 0-100, verdict, issues, suggestions, summary, need_id, previous_linked, checks, privacy_mode, version}`. `summary` names the task type and, when there are no issues, what was checked. `previous_linked` is true or false; when true, `linked_need_id` is the need_id that was linked. Agents with no trace yet call `try_tracecheck`.
 
 If the call is not rails v1, TraceCheck returns an error with `hint` and an example. It does not score that call. TraceCheck never logs or stores goal, trace or outcome text.
 
