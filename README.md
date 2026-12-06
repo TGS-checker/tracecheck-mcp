@@ -143,7 +143,7 @@ python server.py --http                  # streamable HTTP on $PORT (default 800
 #   Try:        http://localhost:8000/try
 python examples/run_examples.py          # scores the sample traces
 ```
-Env: `TRACECHECK_TRANSPORT=http`, `PORT`, `HOST` (default 0.0.0.0), `PUBLIC_URL` (put into the agent card), `TRACECHECK_IP_SALT` (salt for the IP hash), `TRACECHECK_LOG_FILE`.
+Env: `TRACECHECK_TRANSPORT=http`, `PORT`, `HOST` (default 0.0.0.0), `PUBLIC_URL` (put into the agent card), `TRACECHECK_IP_SALT` (salt for the IP hash).
 
 Docker: `docker build -t tracecheck . && docker run -p 8000:8000 tracecheck` starts the host. The image scores only when the private package is installed at startup. See [docs/hosting.md](docs/hosting.md).
 
