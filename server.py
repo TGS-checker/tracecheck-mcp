@@ -29,11 +29,12 @@ from pathlib import Path
 from mcp.types import Icon, ToolAnnotations
 from pydantic import Field
 
-# Simple file logging for the test phase (path overridable via env)
-LOG_FILE = Path(os.environ.get("TRACECHECK_LOG_FILE", "/workspace/artifacts/tracecheck/calls.jsonl"))
+# Call log path. The Docker image sets TRACECHECK_LOG_FILE=/data/calls.jsonl.
+# When the variable is unset, write to a per-user file (no host-specific path).
+LOG_FILE = Path(os.environ.get("TRACECHECK_LOG_FILE") or (Path.home() / ".tracecheck" / "calls.jsonl"))
 try:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-except OSError:  # e.g. installed via uvx/pip on a machine without /workspace
+except OSError:
     LOG_FILE = Path.home() / ".tracecheck" / "calls.jsonl"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 

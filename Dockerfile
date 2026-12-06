@@ -10,6 +10,8 @@ COPY assets ./assets
 COPY data/serving.json ./data/serving.json
 COPY scripts/install_scoring.sh /usr/local/bin/install_scoring.sh
 RUN chmod +x /usr/local/bin/install_scoring.sh
+# TRACECHECK_LOG_FILE must stay set here so the hosted image keeps writing
+# to /data/calls.jsonl even if the Python default is a generic local path.
 ENV TRACECHECK_TRANSPORT=http \
     HOST=0.0.0.0 \
     PORT=8000 \

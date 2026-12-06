@@ -71,3 +71,49 @@ def test_readme_does_not_overshare_internals():
     assert "Render logs" not in text
     assert "https://github.com/TGS-checker/tracecheck-mcp/releases" in text
     assert "docs/data-policy.md" in text
+
+
+def _internal_path_needles():
+    # Built at runtime so this test file is not itself a hit.
+    return ("/" + "workspace/", "/" + "home/box", "Second" + "Brain")
+
+
+def _iter_public_text_files():
+    skip_parts = {".git", ".venv", "__pycache__", ".pytest_cache"}
+    for path in ROOT.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in skip_parts for part in path.parts):
+            continue
+        try:
+            yield path, path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+
+
+def test_public_tree_has_no_internal_paths():
+    """No box or private-knowledge paths anywhere in the public tree, including code."""
+    needles = _internal_path_needles()
+    hits = []
+    for path, text in _iter_public_text_files():
+        rel = str(path.relative_to(ROOT))
+        for needle in needles:
+            if needle in text:
+                hits.append(f"{rel}: {needle}")
+    assert not hits, "internal path leftovers:\n" + "\n".join(hits)
+
+
+def test_signboards_do_not_name_log_env():
+    """Signboards and tool descriptions must not name the log-file env var. hosting.md may."""
+    env_name = "TRACECHECK_" + "LOG_FILE"
+    for name in ("README.md", "llms.txt", "agent-card.json", "server.json"):
+        assert env_name not in (ROOT / name).read_text(), name
+    for label, text in (
+        ("evaluate_trace", server.EVALUATE_TRACE_DESCRIPTION),
+        ("try_tracecheck", server.TRY_TRACECHECK_DESCRIPTION),
+        ("report_outcome", server.REPORT_OUTCOME_DESCRIPTION),
+        ("instructions", server.mcp.instructions or ""),
+        ("server_card", server.SERVER_CARD_DESCRIPTION),
+        ("registry", server.REGISTRY_DESCRIPTION),
+    ):
+        assert env_name not in text, label

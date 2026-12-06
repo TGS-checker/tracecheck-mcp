@@ -43,6 +43,16 @@ Rails checks, `/health`, `/try` (the page), and the MCP and A2A endpoints run. A
 
 Install the private package in the same environment (`pip install -e /path/to/tracecheck-scoring`), then start `server.py`. To use the tuned file locally, set `TRACECHECK_SCORING_CONFIG_PATH` to a path outside this repository. Do not commit that file.
 
+## Call log file
+
+The host appends one private log line per check (codes and counts only; see the data policy). The path comes from `TRACECHECK_LOG_FILE`.
+
+- The Docker image sets `TRACECHECK_LOG_FILE=/data/calls.jsonl`. The hosted service uses that image variable. You do not need to set it in the dashboard unless you want a different path.
+- When the variable is unset (a local `python server.py` start), the host writes to `~/.tracecheck/calls.jsonl`.
+- Tests and examples point the same variable at a file next to themselves so they do not touch the default path.
+
+If you want the file to survive a container replacement, mount a persistent volume at `/data` (or point the variable at that volume). The process also writes the same line to its process log stream.
+
 ## What this deploy does not do
 
 Removing the scoring files from the current tree does not remove them from older commits. Those commits stay MIT-licensed and public. Replacing the public history, or publishing a new repository without that history, is a separate step and is not part of this deploy.
