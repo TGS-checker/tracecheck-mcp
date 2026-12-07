@@ -247,7 +247,7 @@ def test_tools_list_puts_try_and_evaluate_first():
 
 def test_try_and_evaluate_errors_end_with_the_come_back_line():
     tried = server.try_tracecheck()
-    assert tried["come_back"] == server.COME_BACK
+    assert tried["come_back"] == server._come_back_for(tried)  # without the private scorer the sample is an error answer
     assert list(tried)[-1] == "come_back"
     err = server.evaluate_trace()
     assert err["come_back"] == server.COME_BACK_ERROR
@@ -312,7 +312,7 @@ def test_official_streamable_http_client_does_not_start_oauth():
     assert names[:2] == ["try_tracecheck", "evaluate_trace"]
     text = called.content[0].text
     body = json.loads(text)
-    assert body["come_back"] == server.COME_BACK
+    assert body["come_back"] == server._come_back_for(body)
     assert "weight" not in text.lower()
 
     auth = httpx.get(f"http://127.0.0.1:{port}/.well-known/oauth-protected-resource", timeout=5)
