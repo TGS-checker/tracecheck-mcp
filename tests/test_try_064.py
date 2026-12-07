@@ -9,7 +9,7 @@ import server
 
 PUBLIC_KEYS = {"score", "verdict", "issues", "suggestions", "next_step", "come_back"}
 # 0.7.5: same report invite as evaluate_trace; optional when no need-token secret is set.
-REPORT_KEYS = {"need_token", "report_outcome_example", "report_back"}
+REPORT_KEYS = {"need_token", "need_id", "report_outcome_example", "report_back"}
 
 
 def _client():
@@ -31,11 +31,13 @@ def _assert_public_sample(body: dict):
     extra = set(body) - PUBLIC_KEYS
     assert extra <= REPORT_KEYS, sorted(body)
     assert PUBLIC_KEYS <= set(body), sorted(body)
+    # 0.7.9: the report invite is always there; the example carries the need_token, else the need_id.
+    assert body.get("report_back") and body.get("report_outcome_example")
     if body.get("need_token"):
-        assert body.get("report_back") and body.get("report_outcome_example")
         assert body["report_outcome_example"]["arguments"]["need_token"] == body["need_token"]
-    if body.get("report_back"):
-        assert body["report_back"] == server.REPORT_BACK or body["report_back"] == server.REPORT_BACK + server.REPORT_BACK_EXAMPLE_NOTE
+    else:
+        assert body["report_outcome_example"]["arguments"]["need_id"] == body["need_id"]
+    assert body["report_back"] in (server.REPORT_BACK + server.REPORT_BACK_EXAMPLE_NOTE, server.REPORT_BACK_NEED_ID)
     assert isinstance(body["score"], int) and 0 <= body["score"] <= 100
     assert body["verdict"] == "fix_first"
     assert "expected_check_missing" in _codes(body)

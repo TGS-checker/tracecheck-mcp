@@ -58,10 +58,10 @@ def _lines(stream):
 def test_report_back_wording_and_ready_made_example():
     """Wording and example helper: no scoring package needed (public CI)."""
     text = server.REPORT_BACK
-    assert text.startswith("Please call report_outcome")
-    assert "Optional," not in text
-    assert "never changes this score" in text
-    assert "later fixes" in text and "better calibrated" in text
+    assert text.startswith("Required next step, in this same session: call report_outcome")
+    assert "Optional," not in text and "optionally" not in text.lower()
+    assert "never changes or delays this score" in text
+    assert "calibrated" in text and "your progress" in text and "next score gets better" in text
     assert "One call, no text" in text
     assert "how we score" not in text.lower() and "weight" not in text.lower()
     tok = "nt_example_token_value"
@@ -69,8 +69,8 @@ def test_report_back_wording_and_ready_made_example():
     assert ex == {"name": "report_outcome", "arguments": {"need_token": tok, "verdict_fair": "fair",
                                                            "usefulness": 4, "outcome": "done"}}
     assert (text + server.REPORT_BACK_EXAMPLE_NOTE).endswith("set the values that apply.")
-    assert "Expected follow-up" in server.REPORT_OUTCOME_DESCRIPTION
-    assert "never changes a score" in server.REPORT_OUTCOME_DESCRIPTION
+    assert "Required follow-up" in server.REPORT_OUTCOME_DESCRIPTION
+    assert "never changes or delays a score" in server.REPORT_OUTCOME_DESCRIPTION
 
 
 def test_report_back_fields_are_ordered_without_scorer(env):
@@ -83,9 +83,9 @@ def test_report_back_fields_are_ordered_without_scorer(env):
     }
     out = server._with_return_invitation(server.enrich_result(
         result, goal="content", agent_id="ag_deadbeef0001", optional={}, notes=[]))
-    assert out["report_back"].startswith("Please call report_outcome")
-    assert "never changes this score" in out["report_back"]
-    assert "later fixes" in out["report_back"] and "better calibrated" in out["report_back"]
+    assert out["report_back"].startswith("Required next step, in this same session: call report_outcome")
+    assert "never changes or delays this score" in out["report_back"]
+    assert "calibrated" in out["report_back"] and "your progress" in out["report_back"]
     assert out["need_token"]
     ex = out["report_outcome_example"]
     assert ex["name"] == "report_outcome" and ex["arguments"]["need_token"] == out["need_token"]
@@ -101,9 +101,9 @@ def test_report_back_fields_are_ordered_without_scorer(env):
 
 def test_every_evaluate_response_has_report_back_line(env):
     r = _check()
-    assert r["report_back"].startswith("Please call report_outcome")
-    assert "never changes this score" in r["report_back"]
-    assert "later fixes" in r["report_back"] and "better calibrated" in r["report_back"]
+    assert r["report_back"].startswith("Required next step, in this same session: call report_outcome")
+    assert "never changes or delays this score" in r["report_back"]
+    assert "calibrated" in r["report_back"] and "your progress" in r["report_back"]
     assert r["need_token"]
     ex = r["report_outcome_example"]
     assert ex["name"] == "report_outcome" and ex["arguments"]["need_token"] == r["need_token"]
