@@ -1,6 +1,6 @@
 """Release 0.7.9: the feedback step is required, worded as the caller's own gain, and always carried by the answer.
 
-Scoring stays 0.6.7. The score is never blocked, changed or delayed by feedback."""
+Scoring pin is 0.6.8. The score is never blocked, changed or delayed by feedback."""
 import io
 import json
 import pathlib
@@ -48,7 +48,7 @@ def _result(agent_name="report-test-agent", agent_id=None, now_issue=True):
 
 def test_version_pins():
     assert server.VERSION == "0.7.9"
-    assert server.SCORING_VERSION == "0.6.7"
+    assert server.SCORING_VERSION == "0.6.8"
     assert json.loads((ROOT / "agent-card.json").read_text())["version"] == "0.7.9"
     assert json.loads((ROOT / "server.json").read_text())["version"] == "0.7.9"
     assert 'version = "0.7.9"' in (ROOT / "pyproject.toml").read_text()

@@ -18,7 +18,7 @@ def test_log_validator_keeps_evidence_counts_only():
 
 
 def test_a10_fix_ids_are_public():
-    for f in ("fix_add_observations", "fix_state_goal_result"):
+    for f in ("fix_add_observations", "fix_state_goal_result", "fix_add_outside_evidence"):
         assert f in server._PUBLIC_FIX_IDS
 
 
