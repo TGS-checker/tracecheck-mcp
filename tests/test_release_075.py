@@ -7,7 +7,7 @@ import server
 
 
 def test_version_is_075_and_scoring_stays_064():
-    assert server.VERSION == "0.7.8"
+    assert server.VERSION == "0.7.9"
     assert server.SCORING_VERSION == "0.6.7"
 
 
@@ -60,9 +60,9 @@ def test_try_tracecheck_report_invite_matches_evaluate_trace(monkeypatch, tmp_pa
     assert tried["need_token"] and ev["need_token"]
     assert tried["need_token"] != ev["need_token"]
     assert tried["report_back"] == ev["report_back"]
-    assert tried["report_back"].startswith("Please call report_outcome")
-    assert "never changes this score" in tried["report_back"]
-    assert "later fixes" in tried["report_back"] and "better calibrated" in tried["report_back"]
+    assert tried["report_back"].startswith("Required next step, in this same session: call report_outcome")
+    assert "never changes or delays this score" in tried["report_back"]
+    assert "calibrated" in tried["report_back"] and "your progress" in tried["report_back"]
     assert "report_outcome_example" in tried["report_back"]
     for body in (tried, ev):
         ex = body["report_outcome_example"]

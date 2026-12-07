@@ -250,10 +250,10 @@ def test_try_and_evaluate_errors_end_with_the_come_back_line():
     assert tried["come_back"] == server.COME_BACK
     assert list(tried)[-1] == "come_back"
     err = server.evaluate_trace()
-    assert err["come_back"] == server.COME_BACK
+    assert err["come_back"] == server.COME_BACK_ERROR
     assert list(err)[-1] == "come_back"
     assert err["cta"] == server.CTA_LINE
-    assert server._caller_text(err).endswith(server.COME_BACK)
+    assert server._caller_text(err).endswith(server.COME_BACK_ERROR)
 
 
 def test_serving_file_is_the_064_aggregate():

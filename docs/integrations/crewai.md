@@ -52,6 +52,8 @@ Send only this rails format, never content or personal data:
 - `expected_checks`: the process checks this job must pass. Record each as `verify` with the same id, or list it in `open_blockers` when `outcome` is `partial`.
 - Optional: `out_of_scope` or `in_scope` when there is a limit; `agent_name` as an identifier, never a person's name.
 
+After you read the answer, in the same session, call `report_outcome` with the `need_token` from it (the answer has a ready-made call in `report_outcome_example`): one call, no text. It never changes or delays the score; your next check is then calibrated for work like yours and compared with this one.
+
 If TraceCheck returns an error, follow the hint and the example, then call again. Act on `verdict`. If TraceCheck is unreachable, continue and say in your report that the check did not run.
 ```
 

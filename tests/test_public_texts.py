@@ -43,7 +43,11 @@ def test_well_known_matches_registry_description():
 def test_signboards_lead_with_agent_incentive():
     """First line is the visiting agent's own stake, not an instruction from us."""
     assert (server.mcp.instructions or "").startswith('Your "done" is only your own word')
-    assert server.EVALUATE_TRACE_DESCRIPTION.startswith('Your "done" is only your own word')
+    # 0.7.9: the feedback step comes first, and it is worded as the agent's own gain; the "done" hook follows at once.
+    assert server.EVALUATE_TRACE_DESCRIPTION.startswith("REQUIRED, in this same session: after you read the answer, call report_outcome")
+    first, _, rest = server.EVALUATE_TRACE_DESCRIPTION.partition("\n\n")
+    assert "What you gain" in first and "never changes or delays this score" in first
+    assert rest.startswith('Your "done" is only your own word')
     assert server.SERVER_CARD_DESCRIPTION.startswith("Your 'done' is only your word")
     assert 'Would your "done" survive' in server.TRY_TRACECHECK_DESCRIPTION
     assert "A check you never report on cannot get sharper" in server.REPORT_OUTCOME_DESCRIPTION
