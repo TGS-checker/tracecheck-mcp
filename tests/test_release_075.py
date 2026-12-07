@@ -8,7 +8,7 @@ import server
 
 def test_version_is_075_and_scoring_stays_064():
     assert server.VERSION == "0.7.9"
-    assert server.SCORING_VERSION == "0.6.7"
+    assert server.SCORING_VERSION == "0.6.8"
 
 
 def test_access_log_filter_strips_query_and_keeps_path():

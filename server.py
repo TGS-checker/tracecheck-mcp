@@ -40,7 +40,7 @@ except OSError:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 VERSION = "0.7.9"
-SCORING_VERSION = "0.6.7"
+SCORING_VERSION = "0.6.8"
 TAXONOMY_VERSION = "1"  # task-type classification; versioned apart from the scoring rules
 # stdout carries JSON-RPC in stdio mode, so call lines go to stdout only in HTTP mode (set in main()).
 _CALL_STREAM = sys.stderr
@@ -3825,6 +3825,7 @@ _PUBLIC_FIX_IDS = (
     'fix_change_approach',
     'fix_verify_delegate_result',
     'fix_stop_after_failed_check',
+    'fix_add_outside_evidence',
 )
 
 
